@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { createServerClient } from "@supabase/ssr";
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, assertPublicEnv } from "@/lib/env";
 
 /** Only allow redirects to paths inside this app. */
 function safeNext(value: string | null) {
@@ -8,6 +9,7 @@ function safeNext(value: string | null) {
 }
 
 export async function GET(request: NextRequest) {
+  assertPublicEnv();
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get("code");
   const next = safeNext(searchParams.get("next"));
@@ -20,7 +22,25 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent("Sign-in was cancelled.")}`);
   }
 
-  const supabase = await createClient();
+  // Use a request/response-based client so the session token set by
+  // exchangeCodeForSession is immediately visible to later queries.
+  let response = NextResponse.redirect(`${origin}${next}`);
+
+  const supabase = createServerClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+    cookies: {
+      getAll() {
+        return request.cookies.getAll();
+      },
+      setAll(cookiesToSet) {
+        cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
+        response = NextResponse.redirect(`${origin}${next}`);
+        cookiesToSet.forEach(({ name, value, options }) =>
+          response.cookies.set(name, value, options),
+        );
+      },
+    },
+  });
+
   const { error } = await supabase.auth.exchangeCodeForSession(code);
   if (error) {
     return NextResponse.redirect(`${origin}/login?error=${encodeURIComponent(error.message)}`);
@@ -34,5 +54,5 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(`${origin}/no-access`);
   }
 
-  return NextResponse.redirect(`${origin}${next}`);
+  return response;
 }

@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   description: "AI-assisted prospect research and personalised outreach.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className="h-full antialiased">
       <body className="min-h-full">{children}</body>

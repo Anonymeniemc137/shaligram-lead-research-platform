@@ -3,13 +3,11 @@ import Link from "next/link";
 import { FileUp, ListChecks, Search } from "lucide-react";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/form-controls";
-import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { PriorityBadge, RESEARCH_STATUS_OPTIONS, ResearchStatusBadge } from "@/components/status-badge";
+import { RESEARCH_STATUS_OPTIONS } from "@/components/status-badge";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { formatDateTime } from "@/lib/utils";
+import { LeadsTable } from "./leads-table";
 
 export const metadata: Metadata = { title: "Leads" };
 
@@ -74,11 +72,17 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
     return `/leads?${sp.toString()}`;
   };
 
+  // Normalize lead owner shape for the client component
+  const normalizedLeads = (leads ?? []).map((lead) => ({
+    ...lead,
+    owner: lead.owner as unknown as { full_name: string | null; email: string } | null,
+  }));
+
   return (
     <>
       <PageHeader
         title="Leads"
-        description={admin ? "All leads in your organisation." : "Your leads. Other BAs’ leads are not visible to you."}
+        description={admin ? "All leads in your organisation. Select leads and start research." : "Your leads. Select leads and start research."}
         actions={
           <Button asChild>
             <Link href="/leads/upload">
@@ -130,7 +134,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
         <p role="alert" className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive">
           Could not load leads: {error.message}
         </p>
-      ) : !leads?.length ? (
+      ) : !normalizedLeads.length ? (
         <EmptyState
           icon={<ListChecks />}
           title={hasFilters ? "No leads match these filters" : "No leads yet"}
@@ -144,77 +148,15 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
           }
         />
       ) : (
-        <Card>
-          <Table>
-            <THead>
-              <TR>
-                <TH>Contact</TH>
-                <TH>Company</TH>
-                <TH>Industry</TH>
-                <TH>Country</TH>
-                <TH className="text-right">Employees</TH>
-                <TH>Research</TH>
-                <TH className="text-right">Score</TH>
-                <TH>Priority</TH>
-                {admin ? <TH>BA</TH> : null}
-                <TH>Added</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {leads.map((lead) => {
-                const ownerProfile = lead.owner as unknown as { full_name: string | null; email: string } | null;
-                const name = [lead.first_name, lead.last_name].filter(Boolean).join(" ");
-                return (
-                  <TR key={lead.id}>
-                    <TD>
-                      <Link
-                        href={`/leads/${lead.id}`}
-                        className="font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {name || lead.email}
-                      </Link>
-                      <p className="text-xs text-muted-foreground">{lead.title ?? lead.email}</p>
-                    </TD>
-                    <TD>
-                      {lead.company_name}
-                      {lead.company_domain ? <p className="text-xs text-muted-foreground">{lead.company_domain}</p> : null}
-                    </TD>
-                    <TD className="text-muted-foreground">{lead.industry ?? "—"}</TD>
-                    <TD className="text-muted-foreground">{lead.country ?? "—"}</TD>
-                    <TD className="tabular text-right text-muted-foreground">{lead.employee_count?.toLocaleString() ?? "—"}</TD>
-                    <TD>
-                      <ResearchStatusBadge status={lead.research_status} />
-                    </TD>
-                    <TD className="tabular text-right font-medium">{lead.opportunity_score ?? "—"}</TD>
-                    <TD>
-                      <PriorityBadge priority={lead.priority} />
-                    </TD>
-                    {admin ? <TD className="text-muted-foreground">{ownerProfile?.full_name ?? ownerProfile?.email ?? "—"}</TD> : null}
-                    <TD className="whitespace-nowrap text-muted-foreground">{formatDateTime(lead.created_at, ctx.timezone)}</TD>
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>
-          <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
-            <span className="tabular">
-              {((page - 1) * PAGE_SIZE + 1).toLocaleString()}–{Math.min(page * PAGE_SIZE, total).toLocaleString()} of{" "}
-              {total.toLocaleString()}
-            </span>
-            <div className="flex gap-2">
-              {page > 1 ? (
-                <Button asChild variant="secondary" size="sm">
-                  <Link href={pageHref(page - 1)}>Previous</Link>
-                </Button>
-              ) : null}
-              {page < pages ? (
-                <Button asChild variant="secondary" size="sm">
-                  <Link href={pageHref(page + 1)}>Next</Link>
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        </Card>
+        <LeadsTable
+          leads={normalizedLeads}
+          showAdmin={admin}
+          timezone={ctx.timezone}
+          page={page}
+          pages={pages}
+          total={total}
+          pageHrefFn={pageHref}
+        />
       )}
     </>
   );

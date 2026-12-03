@@ -770,10 +770,13 @@ create policy profiles_select on public.profiles for select to authenticated usi
 create policy profiles_update_self on public.profiles for update to authenticated
   using (id = auth.uid()) with check (id = auth.uid());
 -- Users can only change their own display fields, never is_super_admin.
+grant select on public.profiles to authenticated;
 revoke update on public.profiles from authenticated;
 grant update (full_name, avatar_url) on public.profiles to authenticated;
 
 -- Organisations
+grant select, insert, update on public.organizations to authenticated;
+
 create policy organizations_select on public.organizations for select to authenticated
   using (public.is_org_member(id) or public.is_super_admin());
 create policy organizations_update on public.organizations for update to authenticated
@@ -793,6 +796,7 @@ create policy memberships_admin_write on public.memberships for all to authentic
 -- A BA may update their own timezone (column grant below limits what changes).
 create policy memberships_self_update on public.memberships for update to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, delete on public.memberships to authenticated;
 revoke update on public.memberships from authenticated;
 grant update (timezone, daily_send_cap, role) on public.memberships to authenticated;
 -- Role and send cap changes by non-admins are blocked by this trigger.
@@ -810,11 +814,31 @@ create trigger memberships_guard before update on public.memberships
   for each row execute function public.guard_membership_update();
 
 -- Invitations
+grant select, insert, delete on public.invitations to authenticated;
 create policy invitations_admin on public.invitations for all to authenticated
   using (public.is_org_admin(org_id) or public.is_super_admin())
   with check (public.is_org_admin(org_id) or public.is_super_admin());
 
 -- Owner-scoped tables: BA sees own rows, Org Admin sees the organisation, super admin sees all.
+grant select, insert, update on public.lead_imports to authenticated;
+grant select, insert, update, delete on public.leads to authenticated;
+grant select, insert, update on public.research_runs to authenticated;
+grant select, insert, update, delete on public.signals to authenticated;
+grant select, insert, update on public.lead_scores to authenticated;
+grant select, insert, delete on public.case_study_matches to authenticated;
+grant select, insert, update on public.sequences to authenticated;
+grant select, insert, update on public.sequence_emails to authenticated;
+grant select on public.email_versions to authenticated;
+grant select, insert on public.send_events to authenticated;
+grant select, insert, update on public.campaigns to authenticated;
+grant select, insert, delete on public.campaign_members to authenticated;
+grant select, insert, update on public.campaign_leads to authenticated;
+grant select, insert, update, delete on public.case_studies to authenticated;
+grant select, insert, delete on public.suppression_list to authenticated;
+grant select on public.mailboxes to authenticated;
+grant select, update on public.notifications to authenticated;
+grant select on public.audit_log to authenticated;
+grant select, insert on public.usage_log to authenticated;
 create policy lead_imports_rw on public.lead_imports for all to authenticated
   using (public.can_access_owned(org_id, owner_id))
   with check (public.can_access_owned(org_id, owner_id));

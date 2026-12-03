@@ -1,14 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink } from "lucide-react";
+import { ArrowLeft, ExternalLink, FlaskConical } from "lucide-react";
 import { PageHeader, PhasePlaceholder } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PriorityBadge, ResearchStatusBadge } from "@/components/status-badge";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDateTime, formatNumber } from "@/lib/utils";
 import { cn } from "@/lib/utils";
+import { classifyFreshness } from "@/lib/research/scoring";
+import type { FreshnessBands } from "@/lib/research/types";
+import { ResearchTab } from "./research-tab";
 
 export const metadata: Metadata = { title: "Prospect" };
 
@@ -64,6 +68,53 @@ export default async function LeadDetailPage({
   const importFile = (lead.import as unknown as { file_name: string } | null)?.file_name;
   const raw = Object.entries((lead.raw as Record<string, string>) ?? {});
 
+  // Load research data for the research tab
+  let signals: Array<Record<string, unknown>> = [];
+  let latestScore: Record<string, unknown> | null = null;
+  let latestRun: Record<string, unknown> | null = null;
+
+  if (tab === "research") {
+    // Load org freshness bands for classifying signal age
+    const { data: org } = await supabase
+      .from("organizations")
+      .select("freshness_bands")
+      .eq("id", ctx.orgId)
+      .single();
+    const freshnessBands = (org?.freshness_bands as FreshnessBands) ?? { recent: 30, relevant: 90, older: 180 };
+
+    const [signalsRes, scoreRes, runRes] = await Promise.all([
+      supabase
+        .from("signals")
+        .select("*")
+        .eq("lead_id", id)
+        .order("discovered_at", { ascending: false }),
+      supabase
+        .from("lead_scores")
+        .select("*")
+        .eq("lead_id", id)
+        .order("computed_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabase
+        .from("research_runs")
+        .select("id, status, summary, model, input_tokens, output_tokens, web_searches, cost_usd, finished_at")
+        .eq("lead_id", id)
+        .order("queued_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    // Add freshness band to each signal
+    signals = (signalsRes.data ?? []).map((s) => ({
+      ...s,
+      freshness: classifyFreshness(s.source_published_at, freshnessBands),
+    }));
+    latestScore = scoreRes.data;
+    latestRun = runRes.data;
+  }
+
+  const canResearch = lead.research_status !== "queued" && lead.research_status !== "researching";
+
   return (
     <>
       <Link href="/leads" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
@@ -74,6 +125,18 @@ export default async function LeadDetailPage({
         description={[lead.title, lead.company_name].filter(Boolean).join(" · ")}
         actions={
           <div className="flex items-center gap-3">
+            {canResearch && (
+              <form action={async (fd: FormData) => {
+                "use server";
+                const { startResearch: start } = await import("@/app/(app)/research/actions");
+                await start(fd);
+              }}>
+                <input type="hidden" name="lead_id" value={id} />
+                <Button type="submit" variant="secondary" size="sm">
+                  <FlaskConical className="size-3.5" /> {lead.research_status === "new" ? "Start research" : "Re-research"}
+                </Button>
+              </form>
+            )}
             <ResearchStatusBadge status={lead.research_status} />
             <div className="text-right">
               <p className="text-xs text-muted-foreground">Opportunity score</p>
@@ -160,6 +223,9 @@ export default async function LeadDetailPage({
                 <Row label="Added">{formatDateTime(lead.created_at, ctx.timezone)}</Row>
                 <Row label="Last researched">{formatDateTime(lead.last_researched_at, ctx.timezone)}</Row>
                 <Row label="Service opportunity">{lead.service_opportunity}</Row>
+                <Row label="Estimated value">
+                  {lead.estimated_value_usd ? `$${formatNumber(lead.estimated_value_usd)}` : null}
+                </Row>
                 <Row label="Notes">{lead.notes}</Row>
               </dl>
             </CardContent>
@@ -181,15 +247,11 @@ export default async function LeadDetailPage({
           </Card>
         </div>
       ) : tab === "research" ? (
-        <PhasePlaceholder
-          phase="Phase 2 · AI research"
-          title="Research and buying signals will appear here"
-          items={[
-            "“Why should we contact this prospect?” summary",
-            "Signals with source link, publication date, evidence and confidence",
-            "Freshness: recent, relevant, older, historical — or “date unverified”",
-            "Score breakdown, with the option to reject a signal and re-score",
-          ]}
+        <ResearchTab
+          leadId={id}
+          signals={signals as Parameters<typeof ResearchTab>[0]["signals"]}
+          latestScore={latestScore as Parameters<typeof ResearchTab>[0]["latestScore"]}
+          latestRun={latestRun as Parameters<typeof ResearchTab>[0]["latestRun"]}
         />
       ) : tab === "case-studies" ? (
         <PhasePlaceholder
