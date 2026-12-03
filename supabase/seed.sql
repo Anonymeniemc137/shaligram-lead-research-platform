@@ -11,7 +11,7 @@ with org as (
   returning id
 )
 insert into public.invitations (org_id, email, role)
-select id, lower('REPLACE-WITH-ADMIN@your-domain.com'), 'org_admin' from org;
+select id, lower('mihir.d@shaligram.io'), 'org_admin' from org;
 
 -- Optional: make someone a platform super admin (sees every organisation).
 -- They must have signed in once first, so their profile exists.
