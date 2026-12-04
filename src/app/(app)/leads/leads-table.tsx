@@ -40,7 +40,7 @@ export function LeadsTable({
   page,
   pages,
   total,
-  pageHrefFn,
+  filters,
 }: {
   leads: Lead[];
   showAdmin: boolean;
@@ -48,8 +48,18 @@ export function LeadsTable({
   page: number;
   pages: number;
   total: number;
-  pageHrefFn: (p: number) => string;
+  filters: { q: string; status: string; country: string; industry: string; owner: string };
 }) {
+  const pageHrefFn = (p: number) => {
+    const sp = new URLSearchParams();
+    if (filters.q) sp.set("q", filters.q);
+    if (filters.status) sp.set("status", filters.status);
+    if (filters.country) sp.set("country", filters.country);
+    if (filters.industry) sp.set("industry", filters.industry);
+    if (filters.owner) sp.set("owner", filters.owner);
+    sp.set("page", String(p));
+    return `/leads?${sp.toString()}`;
+  };
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const PAGE_SIZE = 50;
 

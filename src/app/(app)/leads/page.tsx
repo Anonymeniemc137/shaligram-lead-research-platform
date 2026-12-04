@@ -61,17 +61,6 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const hasFilters = Boolean(q || status || country || industry || owner);
 
-  const pageHref = (p: number) => {
-    const sp = new URLSearchParams();
-    if (q) sp.set("q", q);
-    if (status) sp.set("status", status);
-    if (country) sp.set("country", country);
-    if (industry) sp.set("industry", industry);
-    if (owner) sp.set("owner", owner);
-    sp.set("page", String(p));
-    return `/leads?${sp.toString()}`;
-  };
-
   // Normalize lead owner shape for the client component
   const normalizedLeads = (leads ?? []).map((lead) => ({
     ...lead,
@@ -155,7 +144,7 @@ export default async function LeadsPage({ searchParams }: { searchParams: Search
           page={page}
           pages={pages}
           total={total}
-          pageHrefFn={pageHref}
+          filters={{ q, status, country, industry, owner }}
         />
       )}
     </>
