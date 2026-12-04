@@ -127,6 +127,73 @@ export async function retryResearch(formData: FormData): Promise<{ ok?: boolean;
   return { ok: true };
 }
 
+/** Cancel/delete a queued or failed research run so the lead can be re-researched. */
+export async function cancelResearchRun(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  const runId = formData.get("run_id") as string;
+  if (!runId) return { error: "Missing run_id." };
+
+  const { data: run } = await supabase
+    .from("research_runs")
+    .select("id, lead_id, status")
+    .eq("id", runId)
+    .single();
+
+  if (!run) return { error: "Run not found." };
+  if (run.status === "running") return { error: "Cannot cancel a running job." };
+
+  await supabase.from("research_runs").delete().eq("id", runId);
+
+  // Reset lead if no other active runs
+  const { count } = await supabase
+    .from("research_runs")
+    .select("id", { count: "exact", head: true })
+    .eq("lead_id", run.lead_id)
+    .in("status", ["queued", "running", "completed"]);
+
+  if (!count) {
+    await supabase.from("leads").update({ research_status: "new" }).eq("id", run.lead_id);
+  }
+
+  revalidatePath("/research");
+  revalidatePath("/leads");
+  return { ok: true };
+}
+
+/** Clear ALL queued runs in the org (stuck jobs). */
+export async function clearQueue(): Promise<{ ok?: boolean; error?: string; cleared?: number }> {
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+
+  const { data: queued } = await supabase
+    .from("research_runs")
+    .select("id, lead_id")
+    .eq("org_id", ctx.orgId)
+    .eq("status", "queued");
+
+  if (!queued?.length) return { ok: true, cleared: 0 };
+
+  await supabase.from("research_runs").delete().eq("org_id", ctx.orgId).eq("status", "queued");
+
+  // Reset lead statuses for affected leads
+  for (const leadId of [...new Set(queued.map((r) => r.lead_id))]) {
+    const { count } = await supabase
+      .from("research_runs")
+      .select("id", { count: "exact", head: true })
+      .eq("lead_id", leadId)
+      .eq("status", "completed");
+
+    await supabase.from("leads")
+      .update({ research_status: count ? "research_completed" : "new" })
+      .eq("id", leadId);
+  }
+
+  revalidatePath("/research");
+  revalidatePath("/leads");
+  return { ok: true, cleared: queued.length };
+}
+
 /** Reject a signal (and re-score the lead). */
 export async function rejectSignal(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
   const ctx = await getSessionContext();

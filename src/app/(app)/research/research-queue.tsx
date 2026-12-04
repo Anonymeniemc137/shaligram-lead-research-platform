@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { AlertCircle, CheckCircle2, Clock, Loader2, RotateCcw } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Loader2, RotateCcw, Trash2, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { retryResearch } from "./actions";
+import { retryResearch, cancelResearchRun, clearQueue } from "./actions";
 
 type Lead = { first_name: string | null; last_name: string | null; email: string; company_name: string };
 type Run = {
@@ -134,9 +134,16 @@ export function ResearchQueue({
           <span className="text-destructive">{stats.failed} failed</span>
         )}
         {totalCost > 0 && (
-          <span className="ml-auto tabular text-muted-foreground">
+          <span className="tabular text-muted-foreground">
             Total cost: ${totalCost.toFixed(4)}
           </span>
+        )}
+        {stats.queued > 0 && (
+          <form action={async () => { await clearQueue(); }} className="ml-auto">
+            <Button type="submit" variant="ghost" size="sm" className="text-destructive">
+              <Trash2 className="size-3.5" /> Clear {stats.queued} queued
+            </Button>
+          </form>
         )}
       </div>
 
@@ -209,14 +216,24 @@ export function ResearchQueue({
                       {formatTime(run.queued_at, timezone)}
                     </TD>
                     <TD>
-                      {run.status === "failed" && (
-                        <form action={async (fd: FormData) => { await retryResearch(fd); }}>
-                          <input type="hidden" name="run_id" value={run.id} />
-                          <Button type="submit" variant="ghost" size="sm">
-                            <RotateCcw className="size-3.5" /> Retry
-                          </Button>
-                        </form>
-                      )}
+                      <div className="flex gap-1">
+                        {run.status === "failed" && (
+                          <form action={async (fd: FormData) => { await retryResearch(fd); }}>
+                            <input type="hidden" name="run_id" value={run.id} />
+                            <Button type="submit" variant="ghost" size="sm">
+                              <RotateCcw className="size-3.5" /> Retry
+                            </Button>
+                          </form>
+                        )}
+                        {(run.status === "queued" || run.status === "failed") && (
+                          <form action={async (fd: FormData) => { await cancelResearchRun(fd); }}>
+                            <input type="hidden" name="run_id" value={run.id} />
+                            <Button type="submit" variant="ghost" size="sm" className="text-destructive">
+                              <XCircle className="size-3.5" /> Cancel
+                            </Button>
+                          </form>
+                        )}
+                      </div>
                     </TD>
                   </TR>
                 );

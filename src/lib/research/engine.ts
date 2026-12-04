@@ -30,7 +30,7 @@ export async function runResearch(runId: string): Promise<void> {
   // 1. Load the research run
   const { data: run, error: runErr } = await admin
     .from("research_runs")
-    .select("*, lead:leads(*), org:organizations(*)")
+    .select("*")
     .eq("id", runId)
     .single();
 
@@ -39,14 +39,34 @@ export async function runResearch(runId: string): Promise<void> {
     return;
   }
 
+  // Load lead and org separately to avoid join issues
+  const { data: lead, error: leadErr } = await admin
+    .from("leads")
+    .select("*")
+    .eq("id", run.lead_id)
+    .single();
+
+  const { data: org, error: orgErr } = await admin
+    .from("organizations")
+    .select("*")
+    .eq("id", run.org_id)
+    .single();
+
+  if (leadErr || !lead || orgErr || !org) {
+    console.error("Lead or org not found for run:", runId, leadErr, orgErr);
+    await admin.from("research_runs").update({
+      status: "failed",
+      error: `Data not found: ${leadErr?.message ?? ""} ${orgErr?.message ?? ""}`.trim(),
+      finished_at: new Date().toISOString(),
+    }).eq("id", runId);
+    return;
+  }
+
   // Mark as running
   await admin
     .from("research_runs")
     .update({ status: "running", started_at: new Date().toISOString() })
     .eq("id", runId);
-
-  const lead = run.lead as Record<string, unknown>;
-  const org = run.org as Record<string, unknown>;
 
   try {
     // 2. Decrypt the Anthropic key
