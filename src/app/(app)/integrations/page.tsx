@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { CheckCircle2, CircleDashed } from "lucide-react";
 import { Flash } from "@/components/flash";
-import { PageHeader, PhasePlaceholder } from "@/components/page-header";
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -128,17 +128,25 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         ) : null}
       </div>
 
-      <div className="mt-6">
-        <PhasePlaceholder
-          phase="Sending phase"
-          title="Mailbox connections"
-          items={[
-            "Each BA connects the mailbox they signed in with (Microsoft 365, or Gmail for testing)",
-            "Daily limit counter: sent and remaining in the last 24 hours",
-            "Reminders 3, 2 and 1 days before Google access expires",
-          ]}
-        />
-      </div>
+      <Card className="mt-6">
+        <CardHeader>
+          <CardTitle>Apollo sending account</CardTitle>
+          <CardDescription>
+            The Apollo email account used to send outreach. After saving the Apollo API key above, go to Apollo → Settings → Email Accounts
+            to find the email account ID of the mailbox you want to send from.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form action={saveSecrets}>
+            <Field label="Apollo email account ID" htmlFor="apollo_email_account_id" hint="From Apollo → Settings → Email Accounts. Required before pushing sequences to Apollo.">
+              <Input id="apollo_email_account_id" name="apollo_email_account_id" autoComplete="off" placeholder="e.g. 6633baaece5fbd01c791d7ca" />
+            </Field>
+            <div className="mt-3">
+              <Button type="submit" variant="secondary" size="sm">Save account ID</Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
     </>
   );
 }

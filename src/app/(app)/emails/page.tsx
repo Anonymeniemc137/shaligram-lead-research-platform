@@ -1,25 +1,147 @@
 import type { Metadata } from "next";
-import { PageHeader, PhasePlaceholder } from "@/components/page-header";
+import Link from "next/link";
+import { Check, X } from "lucide-react";
+import { EmptyState, PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Select } from "@/components/ui/form-controls";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { EmailStatusBadge, EMAIL_STATUS_OPTIONS } from "@/components/status-badge";
 import { getSessionContext } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { formatDateTime } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Email review" };
 
-export default async function EmailReviewPage() {
-  await getSessionContext();
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+export default async function EmailReviewPage({ searchParams }: { searchParams: SearchParams }) {
+  const params = await searchParams;
+  const statusFilter = one(params.status);
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+
+  let query = supabase
+    .from("sequence_emails")
+    .select(`
+      id, step, variant, subject, body, status, approved_at, scheduled_at, created_at,
+      sequence:sequences!inner(id, lead_id, lead:leads!inner(first_name, last_name, email, company_name)),
+      approver:profiles!sequence_emails_approved_by_fkey(full_name)
+    `)
+    .eq("org_id", ctx.orgId)
+    .order("created_at", { ascending: false })
+    .limit(100);
+
+  if (statusFilter) {
+    query = query.eq("status", statusFilter);
+  } else {
+    // Default: show draft and approved
+    query = query.in("status", ["draft", "approved"]);
+  }
+
+  const { data: emails } = await query;
+
   return (
     <>
-      <PageHeader title="Email review" description="Review research, edit drafts and approve each email." />
-      <PhasePlaceholder
-        phase="Phase 3 · Emails"
-        title="Coming after research"
-        items={[
-          "Two versions of the first email side by side; the BA picks one",
-          "Four follow-ups, each with a different reason to reply",
-          "Edit, regenerate, or ask Claude to revise from your feedback",
-          "Approve each email; nothing can be scheduled without approval",
-          "Full version history; you’re notified when an admin edits your email",
-        ]}
+      <PageHeader
+        title="Email review"
+        description="Review research, edit drafts and approve each email before sending."
       />
+
+      <form className="mb-4 flex items-end gap-2" role="search">
+        <Select name="status" defaultValue={statusFilter} aria-label="Email status" className="w-48">
+          <option value="">Draft + Approved</option>
+          {EMAIL_STATUS_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>{o.label}</option>
+          ))}
+        </Select>
+        <Button type="submit" variant="secondary">Filter</Button>
+        {statusFilter && (
+          <Button asChild variant="ghost">
+            <Link href="/emails">Clear</Link>
+          </Button>
+        )}
+      </form>
+
+      {!emails?.length ? (
+        <EmptyState
+          icon={null}
+          title="No emails to review"
+          description="Emails appear here after research generates a draft sequence for a prospect."
+        />
+      ) : (
+        <Card>
+          <Table>
+            <THead>
+              <TR>
+                <TH>Prospect</TH>
+                <TH>Step</TH>
+                <TH>Subject</TH>
+                <TH>Status</TH>
+                <TH>Approved by</TH>
+                <TH>Created</TH>
+                <TH />
+              </TR>
+            </THead>
+            <TBody>
+              {emails.map((email) => {
+                const seq = email.sequence as unknown as { id: string; lead_id: string; lead: { first_name: string | null; last_name: string | null; email: string; company_name: string } };
+                const lead = seq?.lead;
+                const name = lead ? [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.email : "Unknown";
+                const approver = email.approver as unknown as { full_name: string | null } | null;
+
+                return (
+                  <TR key={email.id}>
+                    <TD>
+                      <Link
+                        href={`/leads/${seq?.lead_id}?tab=emails`}
+                        className="font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        {name}
+                      </Link>
+                      <p className="text-xs text-muted-foreground">{lead?.company_name}</p>
+                    </TD>
+                    <TD>
+                      <span className="tabular">{email.step}</span>
+                      {email.variant === "B" && <Badge tone="info" className="ml-1">B</Badge>}
+                    </TD>
+                    <TD className="max-w-xs truncate">{email.subject}</TD>
+                    <TD><EmailStatusBadge status={email.status} /></TD>
+                    <TD className="text-muted-foreground">{approver?.full_name ?? "—"}</TD>
+                    <TD className="whitespace-nowrap text-muted-foreground">
+                      {formatDateTime(email.created_at, ctx.timezone)}
+                    </TD>
+                    <TD>
+                      <div className="flex gap-1">
+                        {email.status === "draft" && (
+                          <form action={async (fd: FormData) => { "use server"; const { approveEmail: a } = await import("./actions"); await a(fd); }}>
+                            <input type="hidden" name="email_id" value={email.id} />
+                            <input type="hidden" name="lead_id" value={seq?.lead_id ?? ""} />
+                            <Button type="submit" variant="ghost" size="sm" className="text-success">
+                              <Check className="size-3.5" /> Approve
+                            </Button>
+                          </form>
+                        )}
+                        {email.status === "approved" && (
+                          <form action={async (fd: FormData) => { "use server"; const { rejectEmail: r } = await import("./actions"); await r(fd); }}>
+                            <input type="hidden" name="email_id" value={email.id} />
+                            <input type="hidden" name="lead_id" value={seq?.lead_id ?? ""} />
+                            <Button type="submit" variant="ghost" size="sm" className="text-destructive">
+                              <X className="size-3.5" /> Revoke
+                            </Button>
+                          </form>
+                        )}
+                      </div>
+                    </TD>
+                  </TR>
+                );
+              })}
+            </TBody>
+          </Table>
+        </Card>
+      )}
     </>
   );
 }

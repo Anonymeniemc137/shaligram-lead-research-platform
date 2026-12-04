@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, ExternalLink, FlaskConical } from "lucide-react";
-import { PageHeader, PhasePlaceholder } from "@/components/page-header";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PriorityBadge, ResearchStatusBadge } from "@/components/status-badge";
@@ -13,6 +13,8 @@ import { cn } from "@/lib/utils";
 import { classifyFreshness } from "@/lib/research/scoring";
 import type { FreshnessBands } from "@/lib/research/types";
 import { ResearchTab } from "./research-tab";
+import { EmailsTab } from "./emails-tab";
+import { ActivityTab } from "./activity-tab";
 
 export const metadata: Metadata = { title: "Prospect" };
 
@@ -72,6 +74,56 @@ export default async function LeadDetailPage({
   let signals: Array<Record<string, unknown>> = [];
   let latestScore: Record<string, unknown> | null = null;
   let latestRun: Record<string, unknown> | null = null;
+  let caseStudyMatches: Array<Record<string, unknown>> = [];
+  let emailSequence: Record<string, unknown> | null = null;
+  let sequenceEmails: Array<Record<string, unknown>> = [];
+  let emailVersions: Array<Record<string, unknown>> = [];
+
+  if (tab === "emails") {
+    const { data: seq } = await supabase
+      .from("sequences")
+      .select("id, status, chosen_initial_variant")
+      .eq("lead_id", id)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    emailSequence = seq;
+
+    if (seq) {
+      const [emailsRes, versionsRes] = await Promise.all([
+        supabase
+          .from("sequence_emails")
+          .select("id, step, variant, purpose, subject, body, status, approved_at, approved_by, scheduled_at, created_at, approver:profiles!sequence_emails_approved_by_fkey(full_name)")
+          .eq("sequence_id", seq.id)
+          .order("step", { ascending: true })
+          .order("variant", { ascending: true }),
+        supabase
+          .from("email_versions")
+          .select("id, sequence_email_id, version, subject, body, source, feedback, created_at")
+          .eq("org_id", ctx.orgId)
+          .order("version", { ascending: false }),
+      ]);
+
+      sequenceEmails = (emailsRes.data ?? []).map((e) => ({
+        ...e,
+        approver: Array.isArray(e.approver) ? e.approver[0] : e.approver,
+      }));
+      emailVersions = versionsRes.data ?? [];
+    }
+  }
+
+  if (tab === "case-studies") {
+    const { data: matches } = await supabase
+      .from("case_study_matches")
+      .select("id, relevance_score, match_reason, case_study:case_studies(id, project_name, client_industry, business_problem, solution_delivered, technologies_used, relevant_services, project_outcomes, measurable_results, case_study_url)")
+      .eq("lead_id", id)
+      .order("relevance_score", { ascending: false });
+    caseStudyMatches = (matches ?? []).map((m) => ({
+      ...m,
+      case_study: Array.isArray(m.case_study) ? m.case_study[0] : m.case_study,
+    }));
+  }
 
   if (tab === "research") {
     // Load org freshness bands for classifying signal age
@@ -254,24 +306,89 @@ export default async function LeadDetailPage({
           latestRun={latestRun as Parameters<typeof ResearchTab>[0]["latestRun"]}
         />
       ) : tab === "case-studies" ? (
-        <PhasePlaceholder
-          phase="Phase 3 · Case studies"
-          title="The 2–3 best-matching case studies will appear here"
-          items={["Why each case study matches this prospect", "Only case studies from your library are ever used"]}
-        />
+        caseStudyMatches.length > 0 ? (
+          <div className="space-y-4">
+            <h2 className="text-sm font-semibold text-foreground">
+              Matched case studies ({caseStudyMatches.length})
+            </h2>
+            {caseStudyMatches.map((m) => {
+              const cs = m.case_study as { id: string; project_name: string; client_industry: string | null; business_problem: string | null; solution_delivered: string | null; technologies_used: string[]; relevant_services: string[]; project_outcomes: string | null; measurable_results: string | null; case_study_url: string | null } | null;
+              if (!cs) return null;
+              return (
+                <Card key={m.id as string}>
+                  <CardHeader>
+                    <div className="flex items-center justify-between">
+                      <CardTitle>{cs.project_name}</CardTitle>
+                      <div className="flex items-center gap-2">
+                        <span className="tabular text-lg font-bold text-foreground">{m.relevance_score as number}</span>
+                        <span className="text-xs text-muted-foreground">/ 100 relevance</span>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <p className="text-sm font-medium text-primary">{m.match_reason as string}</p>
+                    <div className="grid gap-3 text-sm md:grid-cols-2">
+                      {cs.client_industry && (
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Industry</p>
+                          <p className="mt-0.5 text-foreground">{cs.client_industry}</p>
+                        </div>
+                      )}
+                      {cs.business_problem && (
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Problem</p>
+                          <p className="mt-0.5 text-foreground">{cs.business_problem}</p>
+                        </div>
+                      )}
+                      {cs.solution_delivered && (
+                        <div className="md:col-span-2">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Solution</p>
+                          <p className="mt-0.5 text-foreground">{cs.solution_delivered}</p>
+                        </div>
+                      )}
+                      {cs.project_outcomes && (
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Outcomes</p>
+                          <p className="mt-0.5 text-foreground">{cs.project_outcomes}</p>
+                        </div>
+                      )}
+                      {cs.measurable_results && (
+                        <div>
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Results</p>
+                          <p className="mt-0.5 text-foreground">{cs.measurable_results}</p>
+                        </div>
+                      )}
+                    </div>
+                    {cs.case_study_url && (
+                      <a href={cs.case_study_url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+                        View case study <ExternalLink className="size-3" />
+                      </a>
+                    )}
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed border-border bg-card px-6 py-14 text-center">
+            <p className="text-sm font-semibold text-foreground">No case study matches yet</p>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {lead.research_status === "research_completed"
+                ? "No matching case studies were found. Add more case studies to your library."
+                : "Run research first. Claude will match case studies after analysing buying signals."}
+            </p>
+          </div>
+        )
       ) : tab === "emails" ? (
-        <PhasePlaceholder
-          phase="Phase 3 · Emails"
-          title="The email sequence will appear here"
-          items={["Two versions of the first email to compare", "Four follow-ups", "Per-email approval and scheduling"]}
+        <EmailsTab
+          leadId={id}
+          sequence={emailSequence as Parameters<typeof EmailsTab>[0]["sequence"]}
+          emails={sequenceEmails as Parameters<typeof EmailsTab>[0]["emails"]}
+          versions={emailVersions as Parameters<typeof EmailsTab>[0]["versions"]}
         />
-      ) : (
-        <PhasePlaceholder
-          phase="Phase 3–4"
-          title="Activity history will appear here"
-          items={["Research runs, edits, approvals and sends for this prospect"]}
-        />
-      )}
+      ) : tab === "activity" ? (
+        <ActivityTab leadId={id} orgId={ctx.orgId} timezone={ctx.timezone} />
+      ) : null}
     </>
   );
 }

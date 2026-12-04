@@ -3,6 +3,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { decryptSecret } from "@/lib/crypto";
 import { buildResearchPrompt } from "./prompt";
+import { matchCaseStudies } from "./case-study-matching";
+import { generateEmailSequence } from "./email-generation";
 import { computeScore } from "./scoring";
 import type {
   FreshnessBands,
@@ -265,6 +267,47 @@ export async function runResearch(runId: string): Promise<void> {
       web_searches: usage.web_searches,
       cost_usd: usage.cost_usd,
     });
+
+    // 9. Match case studies (non-critical — failures are logged but don't fail the run)
+    await matchCaseStudies({
+      admin,
+      apiKey,
+      model,
+      orgId: run.org_id,
+      leadId: run.lead_id,
+      ownerId: run.owner_id,
+      runId,
+      lead: {
+        company_name: lead.company_name as string,
+        industry: lead.industry as string | null,
+        employee_count: lead.employee_count as number | null,
+        title: lead.title as string | null,
+      },
+      signals: validSignals.map((s) => ({
+        category: s.category,
+        title: s.title,
+        explanation: s.explanation,
+      })),
+    });
+
+    // 10. Generate email sequence (non-critical — failures don't fail the run)
+    try {
+      const seqId = await generateEmailSequence({
+        runId,
+        orgId: run.org_id,
+        leadId: run.lead_id,
+        ownerId: run.owner_id,
+      });
+      if (seqId) {
+        // Update lead status to drafted
+        await admin
+          .from("leads")
+          .update({ research_status: "drafted" as unknown as string })
+          .eq("id", run.lead_id);
+      }
+    } catch (emailErr) {
+      console.error("Email generation failed (non-critical):", emailErr);
+    }
 
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -7,8 +7,6 @@ import {
   BarChart3,
   BookOpen,
   Building2,
-  FileUp,
-  History,
   LayoutDashboard,
   ListChecks,
   Mail,
@@ -26,14 +24,12 @@ type NavItem = { href: string; label: string; icon: LucideIcon; exact?: boolean 
 const workspace: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/leads", label: "Leads", icon: ListChecks, exact: true },
-  { href: "/leads/upload", label: "Upload leads", icon: FileUp },
-  { href: "/leads/imports", label: "Import history", icon: History },
   { href: "/research", label: "Research queue", icon: Radar },
   { href: "/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/emails", label: "Email review", icon: Mail },
   { href: "/sequences", label: "Sequences", icon: Send },
-  { href: "/case-studies", label: "Case studies", icon: BookOpen },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/case-studies", label: "Case studies", icon: BookOpen },
 ];
 
 const admin: NavItem[] = [

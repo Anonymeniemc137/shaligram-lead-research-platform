@@ -1,23 +1,337 @@
 import type { Metadata } from "next";
-import { PageHeader, PhasePlaceholder } from "@/components/page-header";
-import { getSessionContext } from "@/lib/auth";
+import Link from "next/link";
+import { Download } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input, Select } from "@/components/ui/form-controls";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { ResearchStatusBadge, RESEARCH_STATUS_OPTIONS, CampaignStatusBadge } from "@/components/status-badge";
+import { getSessionContext, isAdmin } from "@/lib/auth";
+import { createClient } from "@/lib/supabase/server";
+import { syncEngagement } from "@/app/(app)/emails/apollo-actions";
 
 export const metadata: Metadata = { title: "Analytics" };
 
-export default async function AnalyticsPage() {
-  await getSessionContext();
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+function Stat({ label, value, hint }: { label: string; value: number | string; hint?: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-card px-4 py-3">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p className="tabular mt-1 text-2xl font-semibold text-foreground">{value}</p>
+      {hint ? <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p> : null}
+    </div>
+  );
+}
+
+function Ratio({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="text-center">
+      <p className="tabular text-lg font-semibold text-foreground">{value}</p>
+      <p className="text-xs text-muted-foreground">{label}</p>
+    </div>
+  );
+}
+
+function pct(num: number, den: number): string {
+  if (den === 0) return "—";
+  return `${((num / den) * 100).toFixed(1)}%`;
+}
+
+export default async function AnalyticsPage({ searchParams }: { searchParams: SP }) {
+  const sp = await searchParams;
+  const ctx = await getSessionContext();
+  const admin = isAdmin(ctx);
+  const supabase = await createClient();
+
+  // Filters
+  const countryFilter = one(sp.country);
+  const industryFilter = one(sp.industry);
+  const statusFilter = one(sp.status);
+  const campaignFilter = one(sp.campaign);
+  const baFilter = admin ? one(sp.ba) : "";
+
+  // Helper to count engagement events
+  const countEvents = async (type: string, excludeBots = false) => {
+    let q = supabase
+      .from("engagement_events")
+      .select("id", { count: "exact", head: true })
+      .eq("org_id", ctx.orgId)
+      .eq("event_type", type);
+    if (excludeBots) q = q.eq("is_bot", false);
+    if (campaignFilter) q = q.eq("campaign_id", campaignFilter);
+    const { count } = await q;
+    return count ?? 0;
+  };
+
+  // KPI counts
+  const { count: totalLeads } = await supabase
+    .from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId);
+  const { count: researchedCount } = await supabase
+    .from("leads").select("id", { count: "exact", head: true })
+    .eq("org_id", ctx.orgId).eq("research_status", "research_completed");
+
+  const sentCount = await countEvents("sent");
+  const deliveredCount = await countEvents("delivered");
+  const openedCount = await countEvents("opened", true);
+  const clickedCount = await countEvents("clicked", true);
+  const repliedCount = await countEvents("replied");
+  const positiveCount = await countEvents("positive_reply");
+  const bouncedCount = await countEvents("bounced");
+  const unsubCount = await countEvents("unsubscribed");
+  const meetingCount = await countEvents("meeting_booked");
+
+  // Contacted = leads with at least one sent event
+  const { data: contactedData } = await supabase
+    .from("engagement_events")
+    .select("lead_id")
+    .eq("org_id", ctx.orgId)
+    .eq("event_type", "sent");
+  const contactedCount = new Set((contactedData ?? []).map((e) => e.lead_id)).size;
+
+  const { count: scheduledCount } = await supabase
+    .from("sequence_emails").select("id", { count: "exact", head: true })
+    .eq("org_id", ctx.orgId).eq("status", "scheduled");
+
+  // Avg score
+  const { data: scoreData } = await supabase
+    .from("leads").select("opportunity_score")
+    .eq("org_id", ctx.orgId).not("opportunity_score", "is", null);
+  const scores = (scoreData ?? []).map((l) => l.opportunity_score as number);
+  const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+
+  // Pipeline counts
+  const { data: pipelineData } = await supabase
+    .from("leads").select("research_status").eq("org_id", ctx.orgId);
+  const pipeline = new Map<string, number>();
+  for (const l of pipelineData ?? []) {
+    pipeline.set(l.research_status, (pipeline.get(l.research_status) ?? 0) + 1);
+  }
+
+  // BA Performance
+  const baPerf: { name: string; leads: number; researched: number; avgScore: number }[] = [];
+  if (admin) {
+    const { data: members } = await supabase
+      .from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId);
+    for (const m of members ?? []) {
+      const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
+      const { count: lc } = await supabase
+        .from("leads").select("id", { count: "exact", head: true })
+        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id);
+      const { count: rc } = await supabase
+        .from("leads").select("id", { count: "exact", head: true })
+        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id).eq("research_status", "research_completed");
+      const { data: bs } = await supabase
+        .from("leads").select("opportunity_score")
+        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id).not("opportunity_score", "is", null);
+      const sc = (bs ?? []).map((l) => l.opportunity_score as number);
+      baPerf.push({
+        name: p?.full_name ?? p?.email ?? "Unknown",
+        leads: lc ?? 0,
+        researched: rc ?? 0,
+        avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : 0,
+      });
+    }
+  }
+
+  // Campaigns
+  const { data: campaigns } = await supabase
+    .from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20);
+
+  // High priority
+  const { data: highPriority } = await supabase
+    .from("leads")
+    .select("id, first_name, last_name, email, company_name, opportunity_score, research_status")
+    .eq("org_id", ctx.orgId).eq("priority", "high")
+    .order("opportunity_score", { ascending: false }).limit(10);
+
+  // For filter dropdowns
+  const { data: allCampaigns } = await supabase
+    .from("campaigns").select("id, name").eq("org_id", ctx.orgId);
+  const { data: allMembers } = admin
+    ? await supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId)
+    : { data: null };
+
+  const exportUrl = `/api/analytics/export?org_id=${ctx.orgId}${countryFilter ? `&country=${encodeURIComponent(countryFilter)}` : ""}${industryFilter ? `&industry=${encodeURIComponent(industryFilter)}` : ""}${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}`;
+
   return (
     <>
-      <PageHeader title="Analytics" description="Pipeline, research activity and campaign performance." />
-      <PhasePlaceholder
-        phase="Full build"
-        title="Coming last"
-        items={[
-          "Lead pipeline, research activity, BA performance and campaign results",
-          "Emails sent, replies, bounce rate, unsubscribes and average score",
-          "Filters by BA, campaign, country, industry, score, status and signal",
-        ]}
+      <PageHeader
+        title="Analytics"
+        description="Pipeline, research activity, campaign performance and email engagement."
+        actions={
+          <div className="flex gap-2">
+            <form action={async () => { "use server"; await syncEngagement(); }}>
+              <Button type="submit" variant="secondary" size="sm">Sync Apollo</Button>
+            </form>
+            <Button asChild variant="secondary" size="sm">
+              <a href={exportUrl}><Download className="size-3.5" /> Export CSV</a>
+            </Button>
+          </div>
+        }
       />
+
+      {/* Filters */}
+      <form className="mb-5 flex flex-wrap items-end gap-2" role="search">
+        <Input name="country" defaultValue={countryFilter} placeholder="Country" className="w-36" />
+        <Input name="industry" defaultValue={industryFilter} placeholder="Industry" className="w-40" />
+        <Select name="status" defaultValue={statusFilter} className="w-48">
+          <option value="">All statuses</option>
+          {RESEARCH_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </Select>
+        {allCampaigns?.length ? (
+          <Select name="campaign" defaultValue={campaignFilter} className="w-48">
+            <option value="">All campaigns</option>
+            {allCampaigns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        ) : null}
+        {admin && allMembers ? (
+          <Select name="ba" defaultValue={baFilter} className="w-44">
+            <option value="">All BAs</option>
+            {allMembers.map((m) => {
+              const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
+              return <option key={m.user_id} value={m.user_id}>{p?.full_name ?? p?.email}</option>;
+            })}
+          </Select>
+        ) : null}
+        <Button type="submit" variant="secondary">Apply</Button>
+      </form>
+
+      {/* KPI Cards */}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+        <Stat label="Total prospects" value={totalLeads ?? 0} />
+        <Stat label="Researched" value={researchedCount ?? 0} />
+        <Stat label="Contacted" value={contactedCount} />
+        <Stat label="Emails sent" value={sentCount} />
+        <Stat label="Delivered" value={deliveredCount} />
+        <Stat label="Opened" value={openedCount} hint="Excl. bots" />
+        <Stat label="Clicked" value={clickedCount} hint="Excl. bots" />
+        <Stat label="Replies" value={repliedCount} />
+        <Stat label="Positive replies" value={positiveCount} />
+        <Stat label="Meetings booked" value={meetingCount} />
+        <Stat label="Bounced" value={bouncedCount} />
+        <Stat label="Unsubscribed" value={unsubCount} />
+        <Stat label="Avg. score" value={avgScore} hint="out of 100" />
+        <Stat label="Scheduled" value={scheduledCount ?? 0} />
+      </div>
+
+      {/* Performance Ratios */}
+      <Card className="mb-6">
+        <CardHeader><CardTitle>Performance ratios</CardTitle></CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-7">
+            <Ratio label="Delivery rate" value={pct(deliveredCount, sentCount)} />
+            <Ratio label="Open rate" value={pct(openedCount, deliveredCount)} />
+            <Ratio label="Click rate" value={pct(clickedCount, deliveredCount)} />
+            <Ratio label="Reply rate" value={pct(repliedCount, deliveredCount)} />
+            <Ratio label="Positive reply rate" value={pct(positiveCount, deliveredCount)} />
+            <Ratio label="Bounce rate" value={pct(bouncedCount, sentCount)} />
+            <Ratio label="Unsubscribe rate" value={pct(unsubCount, deliveredCount)} />
+          </div>
+          <p className="mt-3 text-xs text-muted-foreground">
+            Open and click rates exclude bot-flagged events. Where a metric is unavailable, it shows a dash.
+          </p>
+        </CardContent>
+      </Card>
+
+      {/* Pipeline */}
+      <Card className="mb-6">
+        <CardHeader><CardTitle>Lead pipeline</CardTitle></CardHeader>
+        <CardContent>
+          <div className="flex flex-wrap gap-2">
+            {["new", "queued", "researching", "research_completed", "drafted", "pending_approval", "approved", "scheduled", "sending", "replied", "bounced", "completed"].map((s) => (
+              <div key={s} className="flex items-center gap-2 rounded border border-border px-3 py-2">
+                <ResearchStatusBadge status={s} />
+                <span className="tabular text-sm font-semibold">{pipeline.get(s) ?? 0}</span>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* BA Performance */}
+        {admin && baPerf.length > 0 && (
+          <Card>
+            <CardHeader><CardTitle>BA performance</CardTitle></CardHeader>
+            <CardContent>
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>BA</TH>
+                    <TH className="text-right">Leads</TH>
+                    <TH className="text-right">Researched</TH>
+                    <TH className="text-right">Avg. score</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {baPerf.map((b, i) => (
+                    <TR key={i}>
+                      <TD>{b.name}</TD>
+                      <TD className="tabular text-right">{b.leads}</TD>
+                      <TD className="tabular text-right">{b.researched}</TD>
+                      <TD className="tabular text-right font-medium">{b.avgScore || "—"}</TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Campaign Performance */}
+        {(campaigns?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader><CardTitle>Campaign performance</CardTitle></CardHeader>
+            <CardContent>
+              <Table>
+                <THead>
+                  <TR>
+                    <TH>Campaign</TH>
+                    <TH>Status</TH>
+                  </TR>
+                </THead>
+                <TBody>
+                  {(campaigns ?? []).map((c) => (
+                    <TR key={c.id}>
+                      <TD><Link href={`/campaigns/${c.id}`} className="text-primary hover:underline">{c.name}</Link></TD>
+                      <TD><CampaignStatusBadge status={c.status} /></TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* High Priority */}
+        {(highPriority?.length ?? 0) > 0 && (
+          <Card>
+            <CardHeader><CardTitle>High-priority prospects</CardTitle></CardHeader>
+            <CardContent>
+              <Table>
+                <THead>
+                  <TR><TH>Prospect</TH><TH>Company</TH><TH className="text-right">Score</TH><TH>Status</TH></TR>
+                </THead>
+                <TBody>
+                  {(highPriority ?? []).map((l) => (
+                    <TR key={l.id}>
+                      <TD><Link href={`/leads/${l.id}`} className="font-medium text-primary hover:underline">
+                        {[l.first_name, l.last_name].filter(Boolean).join(" ") || l.email}
+                      </Link></TD>
+                      <TD className="text-muted-foreground">{l.company_name}</TD>
+                      <TD className="tabular text-right font-semibold">{l.opportunity_score}</TD>
+                      <TD><ResearchStatusBadge status={l.research_status} /></TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+      </div>
     </>
   );
 }

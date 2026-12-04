@@ -47,6 +47,11 @@ export async function saveSecrets(formData: FormData) {
     update.ms_client_secret_expires_on = expiry;
   }
 
+  const apolloEmailAcct = String(formData.get("apollo_email_account_id") ?? "").trim();
+  if (apolloEmailAcct) {
+    update.apollo_email_account_id = apolloEmailAcct;
+  }
+
   // org_secrets has no client access rules, so only the service role can write it.
   const admin = createAdminClient();
   const { error } = await admin.from("org_secrets").upsert({ org_id: ctx.orgId, ...update }, { onConflict: "org_id" });
