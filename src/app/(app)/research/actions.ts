@@ -3,11 +3,13 @@
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { runResearch } from "@/lib/research/engine";
 import { rescoreLead } from "@/lib/research/rescore";
 
 /**
  * Start research for one or more leads.
- * Creates research_run records and triggers the research API for each.
+ * Creates research_run records and runs the research directly.
+ * Leads are processed one at a time within the server action.
  */
 export async function startResearch(formData: FormData): Promise<{ ok?: boolean; started?: number; skipped?: number; error?: string }> {
   const ctx = await getSessionContext();
@@ -30,10 +32,6 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
   );
 
   if (!eligible.length) return { error: "All selected leads are already being researched." };
-
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}`
-    : "http://localhost:3000";
 
   const created: string[] = [];
 
@@ -61,18 +59,11 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
       .update({ research_status: "queued" })
       .eq("id", lead.id);
 
-    // Trigger the research API route
+    // Run the research directly — no HTTP round-trip
     try {
-      await fetch(`${baseUrl}/api/research/run`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${process.env.SUPABASE_SECRET_KEY}`,
-        },
-        body: JSON.stringify({ run_id: run.id }),
-      });
+      await runResearch(run.id);
     } catch (err) {
-      console.error("Failed to trigger research for run", run.id, err);
+      console.error("Research failed for run", run.id, err);
     }
 
     created.push(run.id);
@@ -124,21 +115,11 @@ export async function retryResearch(formData: FormData): Promise<{ ok?: boolean;
     .update({ research_status: "queued" })
     .eq("id", oldRun.lead_id);
 
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}`
-    : "http://localhost:3000";
-
+  // Run directly
   try {
-    await fetch(`${baseUrl}/api/research/run`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.SUPABASE_SECRET_KEY}`,
-      },
-      body: JSON.stringify({ run_id: newRun.id }),
-    });
+    await runResearch(newRun.id);
   } catch (err) {
-    console.error("Failed to trigger retry for run", newRun.id, err);
+    console.error("Research retry failed for run", newRun.id, err);
   }
 
   revalidatePath("/research");
