@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { retryResearch, cancelResearchRun, clearQueue, cancelStuckRuns } from "./actions";
-import { triggerResearchFromClient } from "@/lib/research/trigger-client";
+import { triggerResearchForRun } from "@/lib/research/trigger-client";
 
 type Lead = { first_name: string | null; last_name: string | null; email: string; company_name: string };
 type Run = {
@@ -231,7 +231,8 @@ export function ResearchQueue({
                           <form action={async (fd: FormData) => {
                             const r = await retryResearch(fd);
                             if (r.ok && r.runId) {
-                              triggerResearchFromClient([r.runId]);
+                              // Trigger processing from the browser
+                              triggerResearchForRun(r.runId);
                             }
                           }}>
                             <input type="hidden" name="run_id" value={run.id} />
