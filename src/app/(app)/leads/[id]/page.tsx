@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, FlaskConical, Phone, Calendar, UserCheck, Ban } from "lucide-react";
+import { ArrowLeft, ExternalLink, Phone, Calendar, UserCheck, Ban } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +17,7 @@ import type { FreshnessBands } from "@/lib/research/types";
 import { ResearchTab } from "./research-tab";
 import { EmailsTab } from "./emails-tab";
 import { ActivityTab } from "./activity-tab";
+import { StartResearchButton } from "./start-research-button";
 
 export const metadata: Metadata = { title: "Prospect" };
 
@@ -180,16 +181,10 @@ export default async function LeadDetailPage({
         actions={
           <div className="flex items-center gap-3">
             {canResearch && (
-              <form action={async (fd: FormData) => {
-                "use server";
-                const { startResearch: start } = await import("@/app/(app)/research/actions");
-                await start(fd);
-              }}>
-                <input type="hidden" name="lead_id" value={id} />
-                <Button type="submit" variant="secondary" size="sm">
-                  <FlaskConical className="size-3.5" /> {lead.research_status === "new" ? "Start research" : "Re-research"}
-                </Button>
-              </form>
+              <StartResearchButton
+                leadId={id}
+                label={lead.research_status === "new" ? "Start research" : "Re-research"}
+              />
             )}
             <ResearchStatusBadge status={lead.research_status} />
             <div className="text-right">

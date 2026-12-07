@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { retryResearch, cancelResearchRun, clearQueue, cancelStuckRuns } from "./actions";
+import { triggerResearchFromClient } from "@/lib/research/trigger-client";
 
 type Lead = { first_name: string | null; last_name: string | null; email: string; company_name: string };
 type Run = {
@@ -227,7 +228,12 @@ export function ResearchQueue({
                     <TD>
                       <div className="flex gap-1">
                         {run.status === "failed" && (
-                          <form action={async (fd: FormData) => { await retryResearch(fd); }}>
+                          <form action={async (fd: FormData) => {
+                            const r = await retryResearch(fd);
+                            if (r.ok && r.runId) {
+                              triggerResearchFromClient([r.runId]);
+                            }
+                          }}>
                             <input type="hidden" name="run_id" value={run.id} />
                             <Button type="submit" variant="ghost" size="sm">
                               <RotateCcw className="size-3.5" /> Retry

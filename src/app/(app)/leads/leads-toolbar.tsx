@@ -4,10 +4,12 @@ import { useState, useTransition } from "react";
 import { FlaskConical } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { startResearch } from "@/app/(app)/research/actions";
+import { triggerResearchFromClient } from "@/lib/research/trigger-client";
 
 /**
  * Toolbar that appears above the leads table when checkboxes are checked.
- * Calls the startResearch server action with the selected lead IDs.
+ * Calls the startResearch server action (creates runs), then triggers
+ * the research API route from the browser.
  */
 export function LeadsToolbar({
   selectedIds,
@@ -29,6 +31,14 @@ export function LeadsToolbar({
       }
       const res = await startResearch(fd);
       setResult(res);
+
+      // Trigger research processing from the browser.
+      // The server action only creates the runs — this fetch actually
+      // starts the research in a separate serverless invocation.
+      if (res.ok && res.runIds?.length) {
+        triggerResearchFromClient(res.runIds);
+      }
+
       if (res.ok) {
         setTimeout(() => {
           setResult(null);
