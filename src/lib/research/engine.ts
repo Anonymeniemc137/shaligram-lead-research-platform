@@ -25,6 +25,7 @@ const WEB_SEARCH_COST = 0.01; // $10 per 1,000 searches
  * using the admin client (service role) since this runs server-side.
  */
 export async function runResearch(runId: string): Promise<void> {
+  console.log("[engine] runResearch started for run:", runId);
   const admin = createAdminClient();
 
   // 1. Load the research run
@@ -35,9 +36,10 @@ export async function runResearch(runId: string): Promise<void> {
     .single();
 
   if (runErr || !run) {
-    console.error("Research run not found:", runId, runErr);
-    return;
+    console.error("[engine] Research run not found:", runId, runErr?.message);
+    throw new Error(`Research run not found: ${runErr?.message ?? "no data"}`);
   }
+  console.log("[engine] Run loaded. lead_id:", run.lead_id, "org_id:", run.org_id);
 
   // Load lead and org separately to avoid join issues
   const { data: lead, error: leadErr } = await admin
@@ -53,20 +55,23 @@ export async function runResearch(runId: string): Promise<void> {
     .single();
 
   if (leadErr || !lead || orgErr || !org) {
-    console.error("Lead or org not found for run:", runId, leadErr, orgErr);
+    const msg = `Data not found: ${leadErr?.message ?? ""} ${orgErr?.message ?? ""}`.trim();
+    console.error("[engine] Lead or org not found:", msg);
     await admin.from("research_runs").update({
       status: "failed",
-      error: `Data not found: ${leadErr?.message ?? ""} ${orgErr?.message ?? ""}`.trim(),
+      error: msg,
       finished_at: new Date().toISOString(),
     }).eq("id", runId);
-    return;
+    throw new Error(msg);
   }
+  console.log("[engine] Lead:", lead.company_name, "| Org:", org.name);
 
   // Mark as running
   await admin
     .from("research_runs")
     .update({ status: "running", started_at: new Date().toISOString() })
     .eq("id", runId);
+  console.log("[engine] Marked as running");
 
   try {
     // 2. Decrypt the Anthropic key
@@ -79,12 +84,16 @@ export async function runResearch(runId: string): Promise<void> {
     if (!secrets?.anthropic_api_key_enc) {
       throw new Error("No Anthropic API key configured. Go to Integrations to add one.");
     }
+    console.log("[engine] Anthropic key found, decrypting...");
 
     const apiKey = decryptSecret(secrets.anthropic_api_key_enc);
+    console.log("[engine] Key decrypted, last 4:", apiKey.slice(-4));
     const model = (org.claude_model as string) || "claude-sonnet-4-5";
     const costCap = org.research_cost_cap_usd as number | null;
+    console.log("[engine] Model:", model, "| Cost cap:", costCap);
 
     // 3. Call Claude with web search
+    console.log("[engine] Calling Claude API...");
     const client = new Anthropic({ apiKey });
     const prompt = buildResearchPrompt(
       {
@@ -115,6 +124,7 @@ export async function runResearch(runId: string): Promise<void> {
       tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 10 } as unknown as Anthropic.Tool],
       messages: [{ role: "user", content: prompt }],
     });
+    console.log("[engine] Claude response received. Stop reason:", response.stop_reason, "| Blocks:", response.content.length);
 
     // 4. Track usage
     const usage: UsageAccumulator = {

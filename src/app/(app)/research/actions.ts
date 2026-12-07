@@ -66,16 +66,17 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
   return { ok: true, started: created.length, skipped: leads.length - eligible.length, runIds: created };
 }
 
-/** Retry a failed research run. Returns the new run ID. */
-export async function retryResearch(formData: FormData): Promise<{ ok?: boolean; runId?: string; error?: string }> {
+/** Retry a failed research run. Returns the lead_id for client-side re-triggering. */
+export async function retryResearch(formData: FormData): Promise<{ ok?: boolean; leadId?: string; error?: string }> {
   await getSessionContext();
   const supabase = await createClient();
+  const admin = createAdminClient();
   const runId = formData.get("run_id") as string;
   if (!runId) return { error: "Missing run_id." };
 
   const { data: oldRun } = await supabase
     .from("research_runs")
-    .select("id, lead_id, org_id, owner_id, attempt, status")
+    .select("id, lead_id, org_id, status")
     .eq("id", runId)
     .single();
 
@@ -83,30 +84,19 @@ export async function retryResearch(formData: FormData): Promise<{ ok?: boolean;
     return { error: "Run not found or not in failed state." };
   }
 
-  const { data: newRun, error } = await supabase
+  // Cancel any existing queued/running runs for this lead first
+  // (the unique index only allows one active run per lead)
+  await admin
     .from("research_runs")
-    .insert({
-      org_id: oldRun.org_id,
-      lead_id: oldRun.lead_id,
-      owner_id: oldRun.owner_id,
-      status: "queued",
-      attempt: oldRun.attempt + 1,
-    })
-    .select("id")
-    .single();
-
-  if (error || !newRun) {
-    return { error: error?.message ?? "Could not create retry run." };
-  }
-
-  await supabase
-    .from("leads")
-    .update({ research_status: "queued" })
-    .eq("id", oldRun.lead_id);
+    .update({ status: "failed", error: "Superseded by retry.", finished_at: new Date().toISOString() })
+    .eq("lead_id", oldRun.lead_id)
+    .in("status", ["queued", "running"]);
 
   revalidatePath("/research");
   revalidatePath("/leads");
-  return { ok: true, runId: newRun.id };
+
+  // Return the lead_id — the client will call the API route to create + process the new run
+  return { ok: true, leadId: oldRun.lead_id };
 }
 
 /** Cancel a queued or failed research run. Uses UPDATE, not DELETE. */

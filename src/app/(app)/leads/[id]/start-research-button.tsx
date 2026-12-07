@@ -4,26 +4,23 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { FlaskConical, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { triggerResearchForLeads } from "@/lib/research/trigger-client";
 
 /**
- * Calls the research API route directly from the browser.
- * The API route creates the run AND processes it in one go.
- * No server actions involved — avoids every Vercel lifecycle issue.
+ * Calls POST /api/research/process directly from the browser.
+ * The API route creates the run, cleans up stuck runs, and processes
+ * the full research pipeline. The fetch awaits the full response
+ * (up to 5 minutes on Vercel Pro).
  */
 export function StartResearchButton({ leadId, label }: { leadId: string; label: string }) {
-  const [status, setStatus] = useState<"idle" | "starting" | "running" | "error">("idle");
+  const [status, setStatus] = useState<"idle" | "pending" | "error">("idle");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const router = useRouter();
 
   const handleClick = async () => {
-    setStatus("starting");
+    setStatus("pending");
     setErrorMsg(null);
+    console.log("[StartResearch] Calling /api/research/process for lead:", leadId);
 
-    // The API route creates the run + starts processing.
-    // It returns quickly once the run is created, but the actual
-    // research happens in the same invocation (maxDuration=300).
-    // We DON'T await the full research — just the initial response.
     try {
       const res = await fetch("/api/research/process", {
         method: "POST",
@@ -31,31 +28,35 @@ export function StartResearchButton({ leadId, label }: { leadId: string; label: 
         body: JSON.stringify({ lead_id: leadId }),
       });
 
+      console.log("[StartResearch] Response status:", res.status);
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      console.log("[StartResearch] Response body:", data);
+
       if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
         setStatus("error");
-        setErrorMsg(data.error || `Request failed with status ${res.status}`);
+        setErrorMsg(data.error || `Request failed (${res.status})`);
         return;
       }
 
-      // Research completed successfully
+      // Research completed
       setStatus("idle");
       router.refresh();
     } catch (err) {
+      console.error("[StartResearch] Fetch failed:", err);
       setStatus("error");
-      setErrorMsg(err instanceof Error ? err.message : "Network error");
+      setErrorMsg(err instanceof Error ? err.message : "Network error — check the console");
     }
   };
 
-  const isPending = status === "starting" || status === "running";
-
   return (
     <div className="flex items-center gap-2">
-      <Button type="button" variant="secondary" size="sm" disabled={isPending} onClick={handleClick}>
-        {isPending ? <Loader2 className="size-3.5 animate-spin" /> : <FlaskConical className="size-3.5" />}
-        {isPending ? "Researching…" : label}
+      <Button type="button" variant="secondary" size="sm" disabled={status === "pending"} onClick={handleClick}>
+        {status === "pending" ? <Loader2 className="size-3.5 animate-spin" /> : <FlaskConical className="size-3.5" />}
+        {status === "pending" ? "Researching…" : label}
       </Button>
-      {errorMsg && <span className="text-xs text-destructive">{errorMsg}</span>}
+      {errorMsg && (
+        <span className="max-w-sm truncate text-xs text-destructive" title={errorMsg}>{errorMsg}</span>
+      )}
     </div>
   );
 }

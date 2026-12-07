@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { retryResearch, cancelResearchRun, clearQueue, cancelStuckRuns } from "./actions";
-import { triggerResearchForRun } from "@/lib/research/trigger-client";
 
 type Lead = { first_name: string | null; last_name: string | null; email: string; company_name: string };
 type Run = {
@@ -230,9 +229,15 @@ export function ResearchQueue({
                         {run.status === "failed" && (
                           <form action={async (fd: FormData) => {
                             const r = await retryResearch(fd);
-                            if (r.ok && r.runId) {
-                              // Trigger processing from the browser
-                              triggerResearchForRun(r.runId);
+                            if (r.ok && r.leadId) {
+                              // Call the API route directly from the browser
+                              fetch("/api/research/process", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ lead_id: r.leadId }),
+                              }).catch((err) => console.error("Retry fetch failed:", err));
+                            } else if (r.error) {
+                              alert(r.error);
                             }
                           }}>
                             <input type="hidden" name="run_id" value={run.id} />
