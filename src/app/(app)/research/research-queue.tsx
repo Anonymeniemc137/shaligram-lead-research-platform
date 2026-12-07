@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { retryResearch, cancelResearchRun, clearQueue } from "./actions";
+import { retryResearch, cancelResearchRun, clearQueue, cancelStuckRuns } from "./actions";
 
 type Lead = { first_name: string | null; last_name: string | null; email: string; company_name: string };
 type Run = {
@@ -138,13 +138,22 @@ export function ResearchQueue({
             Total cost: ${totalCost.toFixed(4)}
           </span>
         )}
-        {stats.queued > 0 && (
-          <form action={async () => { await clearQueue(); }} className="ml-auto">
-            <Button type="submit" variant="ghost" size="sm" className="text-destructive">
-              <Trash2 className="size-3.5" /> Clear {stats.queued} queued
-            </Button>
-          </form>
-        )}
+        <div className="ml-auto flex gap-2">
+          {stats.running > 0 && (
+            <form action={async () => { const r = await cancelStuckRuns(); if (r.cleared) window.location.reload(); }}>
+              <Button type="submit" variant="ghost" size="sm" className="text-warning">
+                <AlertCircle className="size-3.5" /> Cancel stuck
+              </Button>
+            </form>
+          )}
+          {stats.queued > 0 && (
+            <form action={async () => { const r = await clearQueue(); if (r.ok) window.location.reload(); }}>
+              <Button type="submit" variant="ghost" size="sm" className="text-destructive">
+                <Trash2 className="size-3.5" /> Clear {stats.queued} queued
+              </Button>
+            </form>
+          )}
+        </div>
       </div>
 
       {runs.length === 0 ? (
@@ -226,7 +235,7 @@ export function ResearchQueue({
                           </form>
                         )}
                         {(run.status === "queued" || run.status === "failed") && (
-                          <form action={async (fd: FormData) => { await cancelResearchRun(fd); }}>
+                          <form action={async (fd: FormData) => { const r = await cancelResearchRun(fd); if (r.ok) window.location.reload(); else if (r.error) alert(r.error); }}>
                             <input type="hidden" name="run_id" value={run.id} />
                             <Button type="submit" variant="ghost" size="sm" className="text-destructive">
                               <XCircle className="size-3.5" /> Cancel

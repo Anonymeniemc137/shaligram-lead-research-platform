@@ -17,6 +17,11 @@ const RESEARCH: Record<string, { label: string; tone: Tone }> = {
   unsubscribed: { label: "Unsubscribed", tone: "warning" },
   completed: { label: "Completed", tone: "success" },
   failed: { label: "Failed", tone: "danger" },
+  interested: { label: "Interested", tone: "success" },
+  not_interested: { label: "Not interested", tone: "warning" },
+  do_not_contact: { label: "Do not contact", tone: "danger" },
+  meeting_booked: { label: "Meeting booked", tone: "success" },
+  converted: { label: "Converted", tone: "primary" },
 };
 
 const PRIORITY: Record<string, { label: string; tone: Tone }> = {

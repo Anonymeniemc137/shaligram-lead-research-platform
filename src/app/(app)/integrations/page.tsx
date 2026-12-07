@@ -34,7 +34,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   const ctx = await requireAdmin();
   const supabase = await createClient();
   const { data } = await supabase.rpc("get_org_secret_status", { p_org: ctx.orgId });
-  const status = (data as { has_anthropic_key: boolean; has_apollo_key: boolean; ms_client_secret_expires_on: string | null }[] | null)?.[0];
+  const status = (data as { has_anthropic_key: boolean; has_apollo_key: boolean; ms_client_secret_expires_on: string | null; apollo_email_account_id: string | null }[] | null)?.[0];
   const msDays = daysUntil(status?.ms_client_secret_expires_on ?? null);
 
   return (
@@ -130,21 +130,53 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
 
       <Card className="mt-6">
         <CardHeader>
-          <CardTitle>Apollo sending account</CardTitle>
+          <div className="flex items-center justify-between">
+            <CardTitle>Apollo sending account</CardTitle>
+            {status?.apollo_email_account_id ? (
+              <Badge tone="success">
+                <CheckCircle2 aria-hidden className="size-3" /> Connected
+              </Badge>
+            ) : (
+              <Badge tone="neutral">
+                <CircleDashed aria-hidden className="size-3" /> Not configured
+              </Badge>
+            )}
+          </div>
           <CardDescription>
             The Apollo email account used to send outreach. After saving the Apollo API key above, go to Apollo → Settings → Email Accounts
             to find the email account ID of the mailbox you want to send from.
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <form action={saveSecrets}>
-            <Field label="Apollo email account ID" htmlFor="apollo_email_account_id" hint="From Apollo → Settings → Email Accounts. Required before pushing sequences to Apollo.">
-              <Input id="apollo_email_account_id" name="apollo_email_account_id" autoComplete="off" placeholder="e.g. 6633baaece5fbd01c791d7ca" />
-            </Field>
-            <div className="mt-3">
-              <Button type="submit" variant="secondary" size="sm">Save account ID</Button>
+          {status?.apollo_email_account_id ? (
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-4 py-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Account ID</p>
+                  <p className="font-mono text-xs text-muted-foreground">{status.apollo_email_account_id}</p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <form action={saveSecrets} className="flex gap-2">
+                  <Input name="apollo_email_account_id" autoComplete="off" placeholder="New account ID" className="w-72" />
+                  <Button type="submit" variant="secondary" size="sm">Update</Button>
+                </form>
+                <form action={removeSecret}>
+                  <input type="hidden" name="which" value="apollo_email_account_id" />
+                  <Button type="submit" variant="ghost" size="sm" className="text-destructive">Remove</Button>
+                </form>
+              </div>
             </div>
-          </form>
+          ) : (
+            <form action={saveSecrets}>
+              <Field label="Apollo email account ID" htmlFor="apollo_email_account_id" hint="From Apollo → Settings → Email Accounts. Required before pushing sequences to Apollo.">
+                <Input id="apollo_email_account_id" name="apollo_email_account_id" autoComplete="off" placeholder="e.g. 6633baaece5fbd01c791d7ca" />
+              </Field>
+              <div className="mt-3">
+                <Button type="submit" variant="secondary" size="sm">Save account ID</Button>
+              </div>
+            </form>
+          )}
         </CardContent>
       </Card>
     </>

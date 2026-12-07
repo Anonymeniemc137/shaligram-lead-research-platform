@@ -248,6 +248,20 @@ export async function runResearch(runId: string): Promise<void> {
       computed_at: now,
     });
 
+    // Check for job posting and high-growth signals
+    const cat = (s: { category: string }) => s.category;
+    const hasJobPostings = validSignals.some((s) =>
+      cat(s) === "hiring" || s.title?.toLowerCase().includes("hiring") || s.title?.toLowerCase().includes("job posting"),
+    );
+    const isHighGrowth = validSignals.some((s) =>
+      cat(s) === "funding" || cat(s) === "expansion" ||
+      s.title?.toLowerCase().includes("funding") || s.title?.toLowerCase().includes("growth"),
+    );
+    const growthCategories = new Set(["funding", "expansion", "hiring"]);
+    const growthSignals = validSignals
+      .filter((s) => growthCategories.has(cat(s)))
+      .map((s) => ({ category: s.category, title: s.title }));
+
     // Update cached fields on the lead
     await admin
       .from("leads")
@@ -258,6 +272,9 @@ export async function runResearch(runId: string): Promise<void> {
         estimated_value_usd: estimatedValue,
         service_opportunity: recommendedService,
         last_researched_at: now,
+        has_job_postings: hasJobPostings,
+        is_high_growth: isHighGrowth,
+        growth_signals: growthSignals.length > 0 ? growthSignals : null,
       })
       .eq("id", run.lead_id);
 

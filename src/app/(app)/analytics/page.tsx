@@ -53,8 +53,8 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
   const campaignFilter = one(sp.campaign);
   const baFilter = admin ? one(sp.ba) : "";
 
-  // Helper to count engagement events
-  const countEvents = async (type: string, excludeBots = false) => {
+  // Helper to build event count query
+  const eventCount = (type: string, excludeBots = false) => {
     let q = supabase
       .from("engagement_events")
       .select("id", { count: "exact", head: true })
@@ -62,97 +62,110 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
       .eq("event_type", type);
     if (excludeBots) q = q.eq("is_bot", false);
     if (campaignFilter) q = q.eq("campaign_id", campaignFilter);
-    const { count } = await q;
-    return count ?? 0;
+    return q;
   };
 
-  // KPI counts
-  const { count: totalLeads } = await supabase
-    .from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId);
-  const { count: researchedCount } = await supabase
-    .from("leads").select("id", { count: "exact", head: true })
-    .eq("org_id", ctx.orgId).eq("research_status", "research_completed");
+  // Run ALL queries in parallel instead of sequentially
+  const [
+    totalLeadsRes,
+    researchedRes,
+    sentRes,
+    deliveredRes,
+    openedRes,
+    clickedRes,
+    repliedRes,
+    positiveRes,
+    bouncedRes,
+    unsubRes,
+    meetingRes,
+    contactedRes,
+    scheduledRes,
+    scoreRes,
+    pipelineRes,
+    campaignsRes,
+    highPriorityRes,
+    allCampaignsRes,
+    allMembersRes,
+    conversionRes,
+  ] = await Promise.all([
+    supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId),
+    supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("research_status", "research_completed"),
+    eventCount("sent"),
+    eventCount("delivered"),
+    eventCount("opened", true),
+    eventCount("clicked", true),
+    eventCount("replied"),
+    eventCount("positive_reply"),
+    eventCount("bounced"),
+    eventCount("unsubscribed"),
+    eventCount("meeting_booked"),
+    supabase.from("engagement_events").select("lead_id").eq("org_id", ctx.orgId).eq("event_type", "sent"),
+    supabase.from("sequence_emails").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("status", "scheduled"),
+    supabase.from("leads").select("opportunity_score").eq("org_id", ctx.orgId).not("opportunity_score", "is", null),
+    supabase.from("leads").select("research_status").eq("org_id", ctx.orgId),
+    supabase.from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20),
+    supabase.from("leads").select("id, first_name, last_name, email, company_name, opportunity_score, research_status, manual_priority").eq("org_id", ctx.orgId).eq("priority", "high").order("opportunity_score", { ascending: false }).limit(10),
+    supabase.from("campaigns").select("id, name").eq("org_id", ctx.orgId),
+    admin ? supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId) : Promise.resolve({ data: null }),
+    // Conversion events summary
+    supabase.from("conversion_events").select("event_type").eq("org_id", ctx.orgId),
+  ]);
 
-  const sentCount = await countEvents("sent");
-  const deliveredCount = await countEvents("delivered");
-  const openedCount = await countEvents("opened", true);
-  const clickedCount = await countEvents("clicked", true);
-  const repliedCount = await countEvents("replied");
-  const positiveCount = await countEvents("positive_reply");
-  const bouncedCount = await countEvents("bounced");
-  const unsubCount = await countEvents("unsubscribed");
-  const meetingCount = await countEvents("meeting_booked");
+  const totalLeads = totalLeadsRes.count ?? 0;
+  const researchedCount = researchedRes.count ?? 0;
+  const sentCount = sentRes.count ?? 0;
+  const deliveredCount = deliveredRes.count ?? 0;
+  const openedCount = openedRes.count ?? 0;
+  const clickedCount = clickedRes.count ?? 0;
+  const repliedCount = repliedRes.count ?? 0;
+  const positiveCount = positiveRes.count ?? 0;
+  const bouncedCount = bouncedRes.count ?? 0;
+  const unsubCount = unsubRes.count ?? 0;
+  const meetingCount = meetingRes.count ?? 0;
+  const contactedCount = new Set((contactedRes.data ?? []).map((e) => e.lead_id)).size;
+  const scheduledCount = scheduledRes.count ?? 0;
 
-  // Contacted = leads with at least one sent event
-  const { data: contactedData } = await supabase
-    .from("engagement_events")
-    .select("lead_id")
-    .eq("org_id", ctx.orgId)
-    .eq("event_type", "sent");
-  const contactedCount = new Set((contactedData ?? []).map((e) => e.lead_id)).size;
-
-  const { count: scheduledCount } = await supabase
-    .from("sequence_emails").select("id", { count: "exact", head: true })
-    .eq("org_id", ctx.orgId).eq("status", "scheduled");
-
-  // Avg score
-  const { data: scoreData } = await supabase
-    .from("leads").select("opportunity_score")
-    .eq("org_id", ctx.orgId).not("opportunity_score", "is", null);
-  const scores = (scoreData ?? []).map((l) => l.opportunity_score as number);
+  const scores = (scoreRes.data ?? []).map((l) => l.opportunity_score as number);
   const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
 
-  // Pipeline counts
-  const { data: pipelineData } = await supabase
-    .from("leads").select("research_status").eq("org_id", ctx.orgId);
   const pipeline = new Map<string, number>();
-  for (const l of pipelineData ?? []) {
+  for (const l of pipelineRes.data ?? []) {
     pipeline.set(l.research_status, (pipeline.get(l.research_status) ?? 0) + 1);
   }
 
-  // BA Performance
-  const baPerf: { name: string; leads: number; researched: number; avgScore: number }[] = [];
-  if (admin) {
-    const { data: members } = await supabase
-      .from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId);
-    for (const m of members ?? []) {
-      const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
-      const { count: lc } = await supabase
-        .from("leads").select("id", { count: "exact", head: true })
-        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id);
-      const { count: rc } = await supabase
-        .from("leads").select("id", { count: "exact", head: true })
-        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id).eq("research_status", "research_completed");
-      const { data: bs } = await supabase
-        .from("leads").select("opportunity_score")
-        .eq("org_id", ctx.orgId).eq("owner_id", m.user_id).not("opportunity_score", "is", null);
-      const sc = (bs ?? []).map((l) => l.opportunity_score as number);
-      baPerf.push({
-        name: p?.full_name ?? p?.email ?? "Unknown",
-        leads: lc ?? 0,
-        researched: rc ?? 0,
-        avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : 0,
-      });
-    }
+  // Conversion tracking counters
+  const conversionCounts = new Map<string, number>();
+  for (const e of conversionRes.data ?? []) {
+    conversionCounts.set(e.event_type, (conversionCounts.get(e.event_type) ?? 0) + 1);
   }
 
-  // Campaigns
-  const { data: campaigns } = await supabase
-    .from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20);
+  const campaigns = campaignsRes.data;
+  const highPriority = highPriorityRes.data;
+  const allCampaigns = allCampaignsRes.data;
+  const allMembers = allMembersRes.data;
 
-  // High priority
-  const { data: highPriority } = await supabase
-    .from("leads")
-    .select("id, first_name, last_name, email, company_name, opportunity_score, research_status")
-    .eq("org_id", ctx.orgId).eq("priority", "high")
-    .order("opportunity_score", { ascending: false }).limit(10);
-
-  // For filter dropdowns
-  const { data: allCampaigns } = await supabase
-    .from("campaigns").select("id, name").eq("org_id", ctx.orgId);
-  const { data: allMembers } = admin
-    ? await supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId)
-    : { data: null };
+  // BA Performance — run in parallel if admin
+  let baPerf: { name: string; leads: number; researched: number; avgScore: number }[] = [];
+  if (admin && allMembers?.length) {
+    const perfs = await Promise.all(
+      allMembers.map(async (m) => {
+        const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
+        const [lc, rc, bs] = await Promise.all([
+          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id),
+          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id).eq("research_status", "research_completed"),
+          supabase.from("leads").select("opportunity_score").eq("org_id", ctx.orgId).eq("owner_id", m.user_id).not("opportunity_score", "is", null),
+        ]);
+        const sc = (bs.data ?? []).map((l) => l.opportunity_score as number);
+        return {
+          name: p?.full_name ?? p?.email ?? "Unknown",
+          leads: lc.count ?? 0,
+          researched: rc.count ?? 0,
+          avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : 0,
+        };
+      }),
+    );
+    baPerf = perfs;
+  }
 
   const exportUrl = `/api/analytics/export?org_id=${ctx.orgId}${countryFilter ? `&country=${encodeURIComponent(countryFilter)}` : ""}${industryFilter ? `&industry=${encodeURIComponent(industryFilter)}` : ""}${statusFilter ? `&status=${encodeURIComponent(statusFilter)}` : ""}`;
 
@@ -199,10 +212,10 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
         <Button type="submit" variant="secondary">Apply</Button>
       </form>
 
-      {/* KPI Cards */}
+      {/* KPI Cards — Outreach */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-        <Stat label="Total prospects" value={totalLeads ?? 0} />
-        <Stat label="Researched" value={researchedCount ?? 0} />
+        <Stat label="Total prospects" value={totalLeads} />
+        <Stat label="Researched" value={researchedCount} />
         <Stat label="Contacted" value={contactedCount} />
         <Stat label="Emails sent" value={sentCount} />
         <Stat label="Delivered" value={deliveredCount} />
@@ -214,7 +227,17 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
         <Stat label="Bounced" value={bouncedCount} />
         <Stat label="Unsubscribed" value={unsubCount} />
         <Stat label="Avg. score" value={avgScore} hint="out of 100" />
-        <Stat label="Scheduled" value={scheduledCount ?? 0} />
+        <Stat label="Scheduled" value={scheduledCount} />
+      </div>
+
+      {/* Conversion Tracking Cards */}
+      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Showed interest" value={pipeline.get("interested") ?? 0} />
+        <Stat label="Not interested" value={pipeline.get("not_interested") ?? 0} />
+        <Stat label="Do not contact" value={pipeline.get("do_not_contact") ?? 0} />
+        <Stat label="Meetings booked" value={conversionCounts.get("meeting_booked") ?? 0} />
+        <Stat label="Calls scheduled" value={conversionCounts.get("call_scheduled") ?? 0} />
+        <Stat label="Converted" value={conversionCounts.get("client_converted") ?? 0} />
       </div>
 
       {/* Performance Ratios */}
@@ -241,7 +264,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
         <CardHeader><CardTitle>Lead pipeline</CardTitle></CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2">
-            {["new", "queued", "researching", "research_completed", "drafted", "pending_approval", "approved", "scheduled", "sending", "replied", "bounced", "completed"].map((s) => (
+            {["new", "queued", "researching", "research_completed", "drafted", "pending_approval", "approved", "scheduled", "sending", "replied", "interested", "not_interested", "do_not_contact", "meeting_booked", "converted", "bounced", "completed"].map((s) => (
               <div key={s} className="flex items-center gap-2 rounded border border-border px-3 py-2">
                 <ResearchStatusBadge status={s} />
                 <span className="tabular text-sm font-semibold">{pipeline.get(s) ?? 0}</span>

@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, ExternalLink, FlaskConical } from "lucide-react";
+import { ArrowLeft, ExternalLink, FlaskConical, Phone, Calendar, UserCheck, Ban } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Select } from "@/components/ui/form-controls";
 import { PriorityBadge, ResearchStatusBadge } from "@/components/status-badge";
+import { updateLeadPriority, recordConversion } from "@/app/(app)/research/actions";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDateTime, formatNumber } from "@/lib/utils";
@@ -219,6 +221,71 @@ export default async function LeadDetailPage({
 
       {tab === "overview" ? (
         <div className="grid gap-5 lg:grid-cols-2">
+          {/* Priority & Status Management */}
+          <Card className="lg:col-span-2">
+            <CardHeader>
+              <CardTitle>Priority & status</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-wrap gap-4">
+                {/* Manual priority override */}
+                <form action={async (fd: FormData) => { "use server"; await updateLeadPriority(fd); }} className="flex items-end gap-2">
+                  <input type="hidden" name="lead_id" value={id} />
+                  <div>
+                    <label className="mb-1 block text-xs font-medium text-muted-foreground">Priority</label>
+                    <Select name="priority" defaultValue={lead.manual_priority ?? lead.priority ?? ""} className="w-32">
+                      <option value="">Auto</option>
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                    </Select>
+                  </div>
+                  <Button type="submit" variant="secondary" size="sm">Set priority</Button>
+                </form>
+
+                {/* Quick status changes */}
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="mb-1 block w-full text-xs font-medium text-muted-foreground">Quick actions</label>
+                  <form action={async (fd: FormData) => { "use server"; await recordConversion(fd); }}>
+                    <input type="hidden" name="lead_id" value={id} />
+                    <input type="hidden" name="event_type" value="reply_received" />
+                    <Button type="submit" variant="secondary" size="sm"><UserCheck className="size-3.5" /> Mark interested</Button>
+                  </form>
+                  <form action={async (fd: FormData) => { "use server"; await recordConversion(fd); }}>
+                    <input type="hidden" name="lead_id" value={id} />
+                    <input type="hidden" name="event_type" value="meeting_booked" />
+                    <Button type="submit" variant="secondary" size="sm"><Calendar className="size-3.5" /> Meeting booked</Button>
+                  </form>
+                  <form action={async (fd: FormData) => { "use server"; await recordConversion(fd); }}>
+                    <input type="hidden" name="lead_id" value={id} />
+                    <input type="hidden" name="event_type" value="call_scheduled" />
+                    <Button type="submit" variant="secondary" size="sm"><Phone className="size-3.5" /> Call scheduled</Button>
+                  </form>
+                  <form action={async (fd: FormData) => { "use server"; await recordConversion(fd); }}>
+                    <input type="hidden" name="lead_id" value={id} />
+                    <input type="hidden" name="event_type" value="client_converted" />
+                    <Button type="submit" variant="secondary" size="sm"><UserCheck className="size-3.5" /> Converted</Button>
+                  </form>
+                  <form action={async (fd: FormData) => {
+                    "use server";
+                    const { createClient: sc } = await import("@/lib/supabase/server");
+                    const supabase = await sc();
+                    await supabase.from("leads").update({ research_status: "do_not_contact" }).eq("id", fd.get("lead_id") as string);
+                    const { revalidatePath } = await import("next/cache");
+                    revalidatePath(`/leads/${fd.get("lead_id")}`);
+                  }}>
+                    <input type="hidden" name="lead_id" value={id} />
+                    <Button type="submit" variant="ghost" size="sm" className="text-destructive"><Ban className="size-3.5" /> Do not contact</Button>
+                  </form>
+                </div>
+              </div>
+              {lead.priority_reason && (
+                <p className="mt-2 text-xs text-muted-foreground">Priority reason: {lead.priority_reason}</p>
+              )}
+            </CardContent>
+          </Card>
+
           <Card>
             <CardHeader>
               <CardTitle>Contact</CardTitle>

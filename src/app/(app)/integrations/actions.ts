@@ -63,7 +63,7 @@ export async function saveSecrets(formData: FormData) {
 
 export async function removeSecret(formData: FormData) {
   const ctx = await requireAdmin();
-  const which = z.enum(["anthropic_api_key_enc", "apollo_api_key_enc"]).parse(formData.get("which"));
+  const which = z.enum(["anthropic_api_key_enc", "apollo_api_key_enc", "apollo_email_account_id"]).parse(formData.get("which"));
   const admin = createAdminClient();
   const { error } = await admin.from("org_secrets").update({ [which]: null, updated_by: ctx.userId }).eq("org_id", ctx.orgId);
   if (error) back({ error: error.message });
