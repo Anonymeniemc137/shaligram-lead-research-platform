@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Select } from "@/components/ui/form-controls";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { ResearchStatusBadge, RESEARCH_STATUS_OPTIONS, CampaignStatusBadge } from "@/components/status-badge";
+import { MetricCard, DonutChart, FunnelChart, HorizontalBarChart } from "@/components/charts";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { syncEngagement } from "@/app/(app)/emails/apollo-actions";
@@ -212,33 +213,96 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
         <Button type="submit" variant="secondary">Apply</Button>
       </form>
 
-      {/* KPI Cards — Outreach */}
+      {/* KPI Cards */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-        <Stat label="Total prospects" value={totalLeads} />
-        <Stat label="Researched" value={researchedCount} />
-        <Stat label="Contacted" value={contactedCount} />
-        <Stat label="Emails sent" value={sentCount} />
-        <Stat label="Delivered" value={deliveredCount} />
-        <Stat label="Opened" value={openedCount} hint="Excl. bots" />
-        <Stat label="Clicked" value={clickedCount} hint="Excl. bots" />
-        <Stat label="Replies" value={repliedCount} />
-        <Stat label="Positive replies" value={positiveCount} />
-        <Stat label="Meetings booked" value={meetingCount} />
-        <Stat label="Bounced" value={bouncedCount} />
-        <Stat label="Unsubscribed" value={unsubCount} />
-        <Stat label="Avg. score" value={avgScore} hint="out of 100" />
-        <Stat label="Scheduled" value={scheduledCount} />
+        <MetricCard label="Total prospects" value={totalLeads} />
+        <MetricCard label="Researched" value={researchedCount} hint={pct(researchedCount, totalLeads)} />
+        <MetricCard label="Contacted" value={contactedCount} hint={pct(contactedCount, totalLeads)} />
+        <MetricCard label="Emails sent" value={sentCount} />
+        <MetricCard label="Delivered" value={deliveredCount} hint={pct(deliveredCount, sentCount)} />
+        <MetricCard label="Opened" value={openedCount} hint={`${pct(openedCount, deliveredCount)} excl. bots`} />
+        <MetricCard label="Clicked" value={clickedCount} hint={`${pct(clickedCount, deliveredCount)} excl. bots`} />
+        <MetricCard label="Replies" value={repliedCount} hint={pct(repliedCount, deliveredCount)} />
+        <MetricCard label="Positive replies" value={positiveCount} />
+        <MetricCard label="Meetings booked" value={meetingCount} />
+        <MetricCard label="Bounced" value={bouncedCount} hint={pct(bouncedCount, sentCount)} />
+        <MetricCard label="Unsubscribed" value={unsubCount} />
+        <MetricCard label="Avg. score" value={avgScore} hint="out of 100" />
+        <MetricCard label="Scheduled" value={scheduledCount} />
       </div>
 
-      {/* Conversion Tracking Cards */}
+      {/* Conversion Tracking */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Showed interest" value={pipeline.get("interested") ?? 0} />
-        <Stat label="Not interested" value={pipeline.get("not_interested") ?? 0} />
-        <Stat label="Do not contact" value={pipeline.get("do_not_contact") ?? 0} />
-        <Stat label="Meetings booked" value={conversionCounts.get("meeting_booked") ?? 0} />
-        <Stat label="Calls scheduled" value={conversionCounts.get("call_scheduled") ?? 0} />
-        <Stat label="Converted" value={conversionCounts.get("client_converted") ?? 0} />
+        <MetricCard label="Showed interest" value={pipeline.get("interested") ?? 0} />
+        <MetricCard label="Not interested" value={pipeline.get("not_interested") ?? 0} />
+        <MetricCard label="Do not contact" value={pipeline.get("do_not_contact") ?? 0} />
+        <MetricCard label="Meetings booked" value={conversionCounts.get("meeting_booked") ?? 0} />
+        <MetricCard label="Calls scheduled" value={conversionCounts.get("call_scheduled") ?? 0} />
+        <MetricCard label="Converted" value={conversionCounts.get("client_converted") ?? 0} />
       </div>
+
+      {/* Charts row */}
+      <div className="mb-6 grid gap-5 lg:grid-cols-2">
+        {/* Outreach funnel */}
+        <Card>
+          <CardHeader><CardTitle>Outreach funnel</CardTitle></CardHeader>
+          <CardContent className="py-6">
+            <FunnelChart
+              steps={[
+                { label: "Prospects", value: totalLeads },
+                { label: "Researched", value: researchedCount, pct: pct(researchedCount, totalLeads) },
+                { label: "Contacted", value: contactedCount, pct: pct(contactedCount, totalLeads) },
+                { label: "Emails sent", value: sentCount },
+                { label: "Delivered", value: deliveredCount, pct: pct(deliveredCount, sentCount) },
+                { label: "Opened", value: openedCount, pct: pct(openedCount, deliveredCount) },
+                { label: "Clicked", value: clickedCount, pct: pct(clickedCount, deliveredCount) },
+                { label: "Replied", value: repliedCount, pct: pct(repliedCount, deliveredCount) },
+                { label: "Positive", value: positiveCount, pct: pct(positiveCount, repliedCount) },
+              ]}
+            />
+          </CardContent>
+        </Card>
+
+        {/* Pipeline donut */}
+        <Card>
+          <CardHeader><CardTitle>Pipeline breakdown</CardTitle></CardHeader>
+          <CardContent className="flex justify-center py-6">
+            <DonutChart
+              label="total"
+              segments={[
+                { label: "New", value: pipeline.get("new") ?? 0, color: "#94a3b8" },
+                { label: "Researching", value: (pipeline.get("queued") ?? 0) + (pipeline.get("researching") ?? 0), color: "#3b82f6" },
+                { label: "Researched", value: pipeline.get("research_completed") ?? 0, color: "#22c55e" },
+                { label: "Emails drafted", value: (pipeline.get("drafted") ?? 0) + (pipeline.get("pending_approval") ?? 0), color: "#8b5cf6" },
+                { label: "Sending", value: (pipeline.get("approved") ?? 0) + (pipeline.get("scheduled") ?? 0) + (pipeline.get("sending") ?? 0), color: "#06b6d4" },
+                { label: "Interested", value: (pipeline.get("interested") ?? 0) + (pipeline.get("replied") ?? 0), color: "#10b981" },
+                { label: "Meeting/Converted", value: (pipeline.get("meeting_booked") ?? 0) + (pipeline.get("converted") ?? 0), color: "#f59e0b" },
+                { label: "Bounced/Failed", value: (pipeline.get("bounced") ?? 0) + (pipeline.get("failed") ?? 0), color: "#ef4444" },
+              ].filter((s) => s.value > 0)}
+            />
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Email engagement bar chart */}
+      <Card className="mb-6">
+        <CardHeader><CardTitle>Email engagement breakdown</CardTitle></CardHeader>
+        <CardContent>
+          <HorizontalBarChart
+            items={[
+              { label: "Sent", value: sentCount, color: "#3b82f6" },
+              { label: "Delivered", value: deliveredCount, color: "#06b6d4" },
+              { label: "Opened", value: openedCount, color: "#22c55e" },
+              { label: "Clicked", value: clickedCount, color: "#8b5cf6" },
+              { label: "Replied", value: repliedCount, color: "#10b981" },
+              { label: "Positive replies", value: positiveCount, color: "#f59e0b" },
+              { label: "Bounced", value: bouncedCount, color: "#ef4444" },
+              { label: "Unsubscribed", value: unsubCount, color: "#f97316" },
+            ]}
+            maxValue={sentCount || 1}
+          />
+        </CardContent>
+      </Card>
 
       {/* Performance Ratios */}
       <Card className="mb-6">
@@ -253,15 +317,12 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
             <Ratio label="Bounce rate" value={pct(bouncedCount, sentCount)} />
             <Ratio label="Unsubscribe rate" value={pct(unsubCount, deliveredCount)} />
           </div>
-          <p className="mt-3 text-xs text-muted-foreground">
-            Open and click rates exclude bot-flagged events. Where a metric is unavailable, it shows a dash.
-          </p>
         </CardContent>
       </Card>
 
-      {/* Pipeline */}
+      {/* Pipeline detail */}
       <Card className="mb-6">
-        <CardHeader><CardTitle>Lead pipeline</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Lead pipeline detail</CardTitle></CardHeader>
         <CardContent>
           <div className="flex flex-wrap gap-2">
             {["new", "queued", "researching", "research_completed", "drafted", "pending_approval", "approved", "scheduled", "sending", "replied", "interested", "not_interested", "do_not_contact", "meeting_booked", "converted", "bounced", "completed"].map((s) => (

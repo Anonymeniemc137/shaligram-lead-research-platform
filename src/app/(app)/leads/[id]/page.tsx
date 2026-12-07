@@ -365,7 +365,13 @@ export default async function LeadDetailPage({
           leadId={id}
           signals={signals as Parameters<typeof ResearchTab>[0]["signals"]}
           latestScore={latestScore as Parameters<typeof ResearchTab>[0]["latestScore"]}
-          latestRun={latestRun as Parameters<typeof ResearchTab>[0]["latestRun"]}
+          latestRun={latestRun ? {
+            ...latestRun,
+            // summary is stored as a JSON string in the DB — parse it back to an object
+            summary: typeof latestRun.summary === "string"
+              ? (() => { try { return JSON.parse(latestRun.summary as string); } catch { return { why_contact: latestRun.summary }; } })()
+              : latestRun.summary,
+          } as Parameters<typeof ResearchTab>[0]["latestRun"] : null}
         />
       ) : tab === "case-studies" ? (
         caseStudyMatches.length > 0 ? (
