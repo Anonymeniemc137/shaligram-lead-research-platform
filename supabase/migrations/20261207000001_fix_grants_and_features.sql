@@ -80,7 +80,9 @@ create index if not exists conversion_events_org_idx on public.conversion_events
 
 -- =============================================================
 -- 6. Update get_org_secret_status to include apollo_email_account_id
+--    Must DROP first because the return type is changing (added a column).
 -- =============================================================
+drop function if exists public.get_org_secret_status(uuid);
 create or replace function public.get_org_secret_status(p_org uuid)
 returns table (
   has_anthropic_key boolean,

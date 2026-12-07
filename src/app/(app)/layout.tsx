@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { LogOut, Radar } from "lucide-react";
 import { SidebarNav } from "@/components/sidebar-nav";
+import { NavigationProgress } from "@/components/navigation-progress";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 
 async function SidebarBody() {
@@ -69,6 +70,9 @@ function PageSkeleton() {
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen">
+      <Suspense fallback={null}>
+        <NavigationProgress />
+      </Suspense>
       <aside className="sticky top-0 flex h-screen w-60 shrink-0 flex-col bg-sidebar">
         <Link
           href="/dashboard"

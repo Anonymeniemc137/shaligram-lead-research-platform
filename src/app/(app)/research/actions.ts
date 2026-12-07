@@ -1,18 +1,35 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { runResearch } from "@/lib/research/engine";
 import { rescoreLead } from "@/lib/research/rescore";
 
 /**
+ * Kick off research by calling the dedicated API route.
+ * The API route has maxDuration=300 so it doesn't get killed on Vercel.
+ * We use a fire-and-forget fetch from the SERVER side, not `after()`,
+ * because the API route runs as its own serverless invocation.
+ */
+async function triggerResearchApi(runId: string) {
+  const baseUrl = process.env.NEXT_PUBLIC_APP_URL
+    || process.env.VERCEL_URL && `https://${process.env.VERCEL_URL}`
+    || "http://localhost:3000";
+
+  // This fetch starts a NEW serverless invocation on Vercel
+  // that has its own maxDuration. We don't await the result.
+  fetch(`${baseUrl}/api/research/process`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-secret": process.env.SUPABASE_SECRET_KEY ?? "" },
+    body: JSON.stringify({ run_id: runId }),
+  }).catch((err) => console.error("Failed to trigger research API:", err));
+}
+
+/**
  * Start research for one or more leads.
- * Creates research_run records and schedules the research to run
- * AFTER the response is sent using next/server `after()`.
- * This prevents the server action from timing out on Vercel.
+ * Creates research_run records and triggers the research API.
+ * Returns immediately — research runs in a separate serverless invocation.
  */
 export async function startResearch(formData: FormData): Promise<{ ok?: boolean; started?: number; skipped?: number; error?: string }> {
   const ctx = await getSessionContext();
@@ -29,7 +46,6 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
 
   if (!leads?.length) return { error: "Leads not found." };
 
-  // Filter out leads already being researched
   const eligible = leads.filter(
     (l) => l.research_status !== "queued" && l.research_status !== "researching",
   );
@@ -39,7 +55,6 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
   const created: string[] = [];
 
   for (const lead of eligible) {
-    // Create the research run
     const { data: run, error } = await supabase
       .from("research_runs")
       .insert({
@@ -51,12 +66,8 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
       .select("id")
       .single();
 
-    if (error || !run) {
-      // Likely duplicate (one active run per lead constraint)
-      continue;
-    }
+    if (error || !run) continue;
 
-    // Update lead status to queued
     await supabase
       .from("leads")
       .update({ research_status: "queued" })
@@ -65,33 +76,9 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
     created.push(run.id);
   }
 
-  // Schedule research to run AFTER the response is sent.
-  // This uses Vercel's waitUntil under the hood, so the function
-  // lifecycle extends to complete the research without blocking the UI.
+  // Trigger research for each run in a separate serverless invocation
   for (const runId of created) {
-    after(async () => {
-      try {
-        await runResearch(runId);
-      } catch (err) {
-        console.error("Research failed for run", runId, err);
-        // Ensure the run is marked as failed even if an unexpected error occurs
-        try {
-          const admin = createAdminClient();
-          await admin.from("research_runs").update({
-            status: "failed",
-            error: err instanceof Error ? err.message : String(err),
-            finished_at: new Date().toISOString(),
-          }).eq("id", runId);
-          // Also get lead_id to reset status
-          const { data: run } = await admin.from("research_runs").select("lead_id").eq("id", runId).single();
-          if (run) {
-            await admin.from("leads").update({ research_status: "failed" }).eq("id", run.lead_id);
-          }
-        } catch (cleanupErr) {
-          console.error("Failed to mark run as failed:", cleanupErr);
-        }
-      }
-    });
+    triggerResearchApi(runId);
   }
 
   revalidatePath("/leads");
@@ -100,14 +87,13 @@ export async function startResearch(formData: FormData): Promise<{ ok?: boolean;
   return { ok: true, started: created.length, skipped: leads.length - eligible.length };
 }
 
-/** Retry a failed research run. Creates a new run with an incremented attempt. */
+/** Retry a failed research run. */
 export async function retryResearch(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
-  await getSessionContext(); // auth guard
+  await getSessionContext();
   const supabase = await createClient();
   const runId = formData.get("run_id") as string;
   if (!runId) return { error: "Missing run_id." };
 
-  // Load the failed run
   const { data: oldRun } = await supabase
     .from("research_runs")
     .select("id, lead_id, org_id, owner_id, attempt, status")
@@ -118,7 +104,6 @@ export async function retryResearch(formData: FormData): Promise<{ ok?: boolean;
     return { error: "Run not found or not in failed state." };
   }
 
-  // Create new run
   const { data: newRun, error } = await supabase
     .from("research_runs")
     .insert({
@@ -140,38 +125,24 @@ export async function retryResearch(formData: FormData): Promise<{ ok?: boolean;
     .update({ research_status: "queued" })
     .eq("id", oldRun.lead_id);
 
-  // Schedule research after response
-  after(async () => {
-    try {
-      await runResearch(newRun.id);
-    } catch (err) {
-      console.error("Research retry failed for run", newRun.id, err);
-      try {
-        const admin = createAdminClient();
-        await admin.from("research_runs").update({
-          status: "failed",
-          error: err instanceof Error ? err.message : String(err),
-          finished_at: new Date().toISOString(),
-        }).eq("id", newRun.id);
-        await admin.from("leads").update({ research_status: "failed" }).eq("id", oldRun.lead_id);
-      } catch { /* best effort */ }
-    }
-  });
+  triggerResearchApi(newRun.id);
 
   revalidatePath("/research");
   revalidatePath("/leads");
   return { ok: true };
 }
 
-/** Cancel/delete a queued or failed research run so the lead can be re-researched. */
+/**
+ * Cancel a queued or failed research run.
+ * Uses UPDATE (not DELETE) to avoid permission issues — marks as "cancelled".
+ */
 export async function cancelResearchRun(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
   const ctx = await getSessionContext();
-  const supabase = await createClient();
   const admin = createAdminClient();
   const runId = formData.get("run_id") as string;
   if (!runId) return { error: "Missing run_id." };
 
-  const { data: run } = await supabase
+  const { data: run } = await admin
     .from("research_runs")
     .select("id, lead_id, status")
     .eq("id", runId)
@@ -180,22 +151,25 @@ export async function cancelResearchRun(formData: FormData): Promise<{ ok?: bool
   if (!run) return { error: "Run not found." };
   if (run.status === "running") return { error: "Cannot cancel a running job." };
 
-  // Use admin client for delete — the authenticated role may not have DELETE
-  // even after the migration (belt-and-suspenders approach)
-  const { error: delErr } = await admin.from("research_runs").delete().eq("id", runId);
-  if (delErr) {
-    return { error: `Failed to cancel: ${delErr.message}` };
+  // UPDATE instead of DELETE — avoids permission issues entirely
+  const { error: upErr } = await admin
+    .from("research_runs")
+    .update({ status: "failed", error: "Cancelled by user.", finished_at: new Date().toISOString() })
+    .eq("id", runId);
+
+  if (upErr) {
+    return { error: `Failed to cancel: ${upErr.message}` };
   }
 
-  // Reset lead if no other active runs
-  const { count } = await supabase
+  // Reset lead status
+  const { count } = await admin
     .from("research_runs")
     .select("id", { count: "exact", head: true })
     .eq("lead_id", run.lead_id)
     .in("status", ["queued", "running", "completed"]);
 
   if (!count) {
-    await supabase.from("leads").update({ research_status: "new" }).eq("id", run.lead_id);
+    await admin.from("leads").update({ research_status: "new" }).eq("id", run.lead_id);
   }
 
   revalidatePath("/research");
@@ -203,13 +177,12 @@ export async function cancelResearchRun(formData: FormData): Promise<{ ok?: bool
   return { ok: true };
 }
 
-/** Clear ALL queued runs in the org (stuck jobs). */
+/** Clear ALL queued runs in the org. Uses UPDATE, not DELETE. */
 export async function clearQueue(): Promise<{ ok?: boolean; error?: string; cleared?: number }> {
   const ctx = await getSessionContext();
-  const supabase = await createClient();
   const admin = createAdminClient();
 
-  const { data: queued } = await supabase
+  const { data: queued } = await admin
     .from("research_runs")
     .select("id, lead_id")
     .eq("org_id", ctx.orgId)
@@ -217,26 +190,26 @@ export async function clearQueue(): Promise<{ ok?: boolean; error?: string; clea
 
   if (!queued?.length) return { ok: true, cleared: 0 };
 
-  // Use admin client for reliable deletion
-  const { error: delErr } = await admin
+  // Mark all queued as failed/cancelled
+  const { error: upErr } = await admin
     .from("research_runs")
-    .delete()
+    .update({ status: "failed", error: "Cleared from queue.", finished_at: new Date().toISOString() })
     .eq("org_id", ctx.orgId)
     .eq("status", "queued");
 
-  if (delErr) {
-    return { error: `Failed to clear queue: ${delErr.message}` };
+  if (upErr) {
+    return { error: `Failed to clear queue: ${upErr.message}` };
   }
 
-  // Reset lead statuses for affected leads
+  // Reset lead statuses
   for (const leadId of [...new Set(queued.map((r) => r.lead_id))]) {
-    const { count } = await supabase
+    const { count } = await admin
       .from("research_runs")
       .select("id", { count: "exact", head: true })
       .eq("lead_id", leadId)
       .eq("status", "completed");
 
-    await supabase.from("leads")
+    await admin.from("leads")
       .update({ research_status: count ? "research_completed" : "new" })
       .eq("id", leadId);
   }
@@ -246,12 +219,11 @@ export async function clearQueue(): Promise<{ ok?: boolean; error?: string; clea
   return { ok: true, cleared: queued.length };
 }
 
-/** Cancel ALL stuck running jobs (admin recovery). */
+/** Cancel stuck running jobs (>10 min). */
 export async function cancelStuckRuns(): Promise<{ ok?: boolean; error?: string; cleared?: number }> {
   const ctx = await getSessionContext();
   const admin = createAdminClient();
 
-  // Find runs stuck in "running" for over 10 minutes
   const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
 
   const { data: stuck } = await admin
@@ -263,7 +235,6 @@ export async function cancelStuckRuns(): Promise<{ ok?: boolean; error?: string;
 
   if (!stuck?.length) return { ok: true, cleared: 0 };
 
-  // Mark them as failed instead of deleting (preserve history)
   for (const run of stuck) {
     await admin.from("research_runs").update({
       status: "failed",
@@ -300,7 +271,6 @@ export async function rejectSignal(formData: FormData): Promise<{ ok?: boolean; 
 
   if (error) return { error: error.message };
 
-  // Re-score the lead without the rejected signal
   await rescoreLead(leadId, ctx.orgId, ctx.userId);
 
   revalidatePath(`/leads/${leadId}`);
@@ -360,7 +330,7 @@ export async function updateLeadPriority(formData: FormData): Promise<{ ok?: boo
   return { ok: true };
 }
 
-/** Record a conversion event (meeting, call, proposal, conversion). */
+/** Record a conversion event. */
 export async function recordConversion(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
   const ctx = await getSessionContext();
   const supabase = await createClient();
@@ -382,7 +352,6 @@ export async function recordConversion(formData: FormData): Promise<{ ok?: boole
 
   if (error) return { error: error.message };
 
-  // Update lead status based on event type
   const statusMap: Record<string, string> = {
     reply_received: "interested",
     meeting_booked: "meeting_booked",
