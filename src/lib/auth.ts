@@ -1,5 +1,6 @@
 import "server-only";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 
 export type Role = "org_admin" | "ba";
@@ -22,6 +23,9 @@ export type SessionContext = {
  * The first membership is the active organisation (one organisation at launch).
  */
 export async function getSessionContext(): Promise<SessionContext> {
+  // Tell Next.js 16 this is a dynamic request — Supabase auth uses Date.now()
+  // internally when checking token expiry, which breaks prerendering.
+  await connection();
   const supabase = await createClient();
   const { data: claims } = await supabase.auth.getClaims();
   const userId = claims?.claims?.sub;

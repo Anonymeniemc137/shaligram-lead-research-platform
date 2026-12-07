@@ -167,61 +167,64 @@ export async function runResearch(runId: string): Promise<void> {
     }
 
     // 5. Extract the JSON response
-    const textBlock = response.content.find((b) => b.type === "text");
-    if (!textBlock || textBlock.type !== "text") {
+    // Claude with web_search returns many content blocks (web_search_tool_use,
+    // web_search_tool_result, text). Concatenate ALL text blocks, then find the JSON.
+    const allText = response.content
+      .filter((b): b is Anthropic.TextBlock => b.type === "text")
+      .map((b) => b.text)
+      .join("\n");
+
+    if (!allText.trim()) {
       await markFailed(admin, runId, usage, "Claude returned no text response.");
       return;
     }
+    console.log("[engine] Combined text length:", allText.length, "chars from", response.content.filter((b) => b.type === "text").length, "text blocks");
 
     let parsed: ResearchOutput;
     try {
-      // Try to extract JSON — Claude might wrap it in code fences
-      let jsonStr = textBlock.text.trim();
+      // Try to find and extract JSON from the combined text
+      let jsonStr = allText.trim();
+
+      // Remove code fences if present
       const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
       if (fenceMatch) jsonStr = fenceMatch[1].trim();
 
-      // If the JSON is truncated (max_tokens), try to repair it
+      // Find the first { that starts a JSON object
+      const jsonStart = jsonStr.indexOf("{");
+      if (jsonStart > 0) {
+        jsonStr = jsonStr.substring(jsonStart);
+      }
+
+      // Find the matching closing }
+      const jsonEnd = jsonStr.lastIndexOf("}");
+      if (jsonEnd > 0) {
+        jsonStr = jsonStr.substring(0, jsonEnd + 1);
+      }
+
       try {
         parsed = JSON.parse(jsonStr);
+        console.log("[engine] JSON parsed successfully. Signals:", parsed.signals?.length ?? 0);
       } catch {
-        // Attempt to close truncated JSON: find the last complete signal object
-        console.warn("[engine] JSON parse failed, attempting truncation repair...");
-        // Find the signals array and close it
-        const signalsStart = jsonStr.indexOf('"signals"');
-        if (signalsStart !== -1) {
-          // Find the last complete object in the signals array (ends with })
-          const lastCompleteObj = jsonStr.lastIndexOf("}");
-          if (lastCompleteObj > signalsStart) {
-            const repaired = jsonStr.substring(0, lastCompleteObj + 1) + ']}';
-            try {
-              parsed = JSON.parse(repaired);
-              console.log("[engine] Truncation repair succeeded — parsed partial signals");
-            } catch {
-              // Last resort: extract whatever signals we can
-              const signalMatches = jsonStr.match(/\{[^{}]*"category"[^{}]*"title"[^{}]*\}/g);
-              if (signalMatches?.length) {
-                parsed = {
-                  summary: "Research completed (response was truncated — partial results).",
-                  signals: signalMatches.map((m) => {
-                    try { return JSON.parse(m); } catch { return null; }
-                  }).filter(Boolean),
-                } as unknown as ResearchOutput;
-                console.log("[engine] Extracted", parsed.signals.length, "signals from truncated response");
-              } else {
-                throw new Error("Could not repair truncated JSON");
-              }
-            }
-          } else {
-            throw new Error("No complete signal objects found");
-          }
+        console.warn("[engine] JSON parse failed, attempting repair. First 300 chars:", jsonStr.substring(0, 300));
+        // Try to extract signals array even from broken JSON
+        const signalMatches = allText.match(/\{[^{}]*?"category"\s*:\s*"[^"]*?"[^{}]*?"title"\s*:\s*"[^"]*?"[^{}]*?\}/g);
+        if (signalMatches?.length) {
+          const signals = signalMatches
+            .map((m) => { try { return JSON.parse(m); } catch { return null; } })
+            .filter(Boolean);
+          parsed = {
+            summary: { why_contact: "Research completed (response partially parsed).", what_is_happening: "", why_it_creates_need: "", which_service_fits: "", why_now: "", best_angle: "" },
+            signals,
+          } as ResearchOutput;
+          console.log("[engine] Extracted", signals.length, "signals from broken JSON");
         } else {
-          throw new Error("No signals array found in response");
+          throw new Error("No parseable signals found");
         }
       }
     } catch (parseErr) {
-      const preview = textBlock.text.substring(0, 200);
-      console.error("[engine] JSON parse failed. First 200 chars:", preview);
-      await markFailed(admin, runId, usage, `Could not parse Claude's response as JSON. Stop reason: ${response.stop_reason}. Preview: ${preview}`);
+      const preview = allText.substring(0, 300);
+      console.error("[engine] JSON parse completely failed. Preview:", preview);
+      await markFailed(admin, runId, usage, `Could not parse response as JSON. Stop reason: ${response.stop_reason}. Preview: ${preview}`);
       return;
     }
 
@@ -338,7 +341,7 @@ export async function runResearch(runId: string): Promise<void> {
       .from("research_runs")
       .update({
         status: "completed",
-        summary: parsed.summary,
+        summary: typeof parsed.summary === "string" ? parsed.summary : JSON.stringify(parsed.summary),
         model,
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
