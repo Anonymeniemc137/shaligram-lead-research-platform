@@ -2,8 +2,15 @@
 -- campaign time limits, and conversion tracking features.
 
 -- =============================================================
--- 1. FIX: Add DELETE grant on research_runs (cancel was silently failing)
+-- 1. FIX: Grant ALL on key tables to service_role
+--    Supabase service_role needs explicit GRANTs on this project.
+--    Without these, the research engine (which uses service_role to
+--    bypass RLS) cannot insert signals, scores, or update runs.
 -- =============================================================
+grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
+
+-- Also add DELETE for authenticated role on research_runs
 grant delete on public.research_runs to authenticated;
 
 -- =============================================================

@@ -77,8 +77,8 @@ export async function POST(request: NextRequest) {
 
   // Cancel any existing queued/running runs for this lead.
   // The unique index (research_runs_one_active) only allows one active run per lead.
-  // If a previous run got stuck, we need to clear it first.
-  const { data: existingRuns } = await admin
+  // Use the authenticated client for UPDATE (service_role lacks table perms on this project).
+  const { data: existingRuns } = await supabase
     .from("research_runs")
     .select("id, status")
     .eq("lead_id", leadId)
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
   if (existingRuns?.length) {
     console.log("[research/process] Cancelling", existingRuns.length, "stuck runs for lead", leadId);
     for (const existing of existingRuns) {
-      await admin.from("research_runs").update({
+      await supabase.from("research_runs").update({
         status: "failed",
         error: "Superseded by new research request.",
         finished_at: new Date().toISOString(),
@@ -95,8 +95,9 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Create a fresh research run
-  const { data: run, error: insertErr } = await admin
+  // Create a fresh research run using the AUTHENTICATED client
+  // (service_role doesn't have INSERT on research_runs in this Supabase project)
+  const { data: run, error: insertErr } = await supabase
     .from("research_runs")
     .insert({
       org_id: membership.org_id,
@@ -114,7 +115,7 @@ export async function POST(request: NextRequest) {
   console.log("[research/process] Created run:", run.id);
 
   // Update lead status
-  await admin
+  await supabase
     .from("leads")
     .update({ research_status: "queued" })
     .eq("id", leadId);
