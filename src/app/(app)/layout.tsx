@@ -3,9 +3,12 @@ import Link from "next/link";
 import { LogOut, Radar } from "lucide-react";
 import { SidebarNav } from "@/components/sidebar-nav";
 import { NavigationProgress } from "@/components/navigation-progress";
+import { connection } from "next/server";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 
 async function SidebarBody() {
+  // Tell Next.js this is dynamic — Supabase auth uses Date.now() internally
+  await connection();
   const ctx = await getSessionContext();
   const initials = (ctx.fullName ?? ctx.email)
     .split(/[\s@.]+/)
