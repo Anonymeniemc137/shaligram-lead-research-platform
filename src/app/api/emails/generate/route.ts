@@ -39,17 +39,31 @@ export async function POST(request: Request) {
 
     // Find the most recent completed research run for this lead
     const admin = createAdminClient();
-    const { data: run } = await admin
+    const { data: runs, error: runErr } = await admin
       .from("research_runs")
       .select("id, org_id, owner_id")
       .eq("lead_id", lead_id)
       .eq("status", "completed")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .single();
+      .order("queued_at", { ascending: false })
+      .limit(1);
 
+    if (runErr) {
+      console.error("[emails/generate] research_runs query error:", runErr.message);
+      return NextResponse.json({ error: `DB error: ${runErr.message}` }, { status: 500 });
+    }
+
+    const run = runs?.[0];
     if (!run) {
-      return NextResponse.json({ error: "No completed research run found. Run research first." }, { status: 400 });
+      // Also check if there are ANY runs at all for debugging
+      const { data: allRuns } = await admin
+        .from("research_runs")
+        .select("id, status")
+        .eq("lead_id", lead_id);
+      const statuses = (allRuns ?? []).map((r) => r.status).join(", ");
+      return NextResponse.json(
+        { error: `No completed research run found. Existing run statuses: ${statuses || "none"}` },
+        { status: 400 },
+      );
     }
 
     // Load sender profile
