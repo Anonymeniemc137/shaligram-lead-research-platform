@@ -34,6 +34,8 @@ export async function pushToApollo(formData: FormData): Promise<{ ok?: boolean; 
 
   revalidatePath("/sequences");
   revalidatePath("/emails");
+  revalidatePath("/leads");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 
