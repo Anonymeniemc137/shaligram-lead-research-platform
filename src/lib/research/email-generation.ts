@@ -17,6 +17,8 @@ interface EmailGenerationInput {
   orgId: string;
   leadId: string;
   ownerId: string;
+  senderName?: string;
+  senderTitle?: string;
 }
 
 /**
@@ -124,6 +126,13 @@ Each follow-up must:
 - Stay concise (under 150 words)
 - Use a professional B2B tone
 - Avoid generic AI language ("I hope this email finds you well", "In today's fast-paced world")
+
+## Sender
+${input.senderName ? `Name: ${input.senderName}` : "Name: (use a generic sign-off like 'Best regards')"}
+${input.senderTitle ? `Title: ${input.senderTitle}` : ""}
+Company: ${org.name}
+
+Sign every email with the sender's name and title. Keep the signature simple — name, title, company. No phone numbers or social links.
 
 ## Critical Rules
 - Never invent case study details — only reference case studies provided above

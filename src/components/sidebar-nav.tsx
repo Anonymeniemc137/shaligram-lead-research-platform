@@ -14,6 +14,7 @@ import {
   PlugZap,
   Radar,
   Send,
+  User,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -30,6 +31,7 @@ const workspace: NavItem[] = [
   { href: "/sequences", label: "Sequences", icon: Send },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
   { href: "/case-studies", label: "Case studies", icon: BookOpen },
+  { href: "/account", label: "My account", icon: User },
 ];
 
 const admin: NavItem[] = [

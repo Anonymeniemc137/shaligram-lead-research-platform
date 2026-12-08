@@ -2,14 +2,14 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
-import { requireAdmin } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { CaseStudyForm } from "../case-study-form";
 import { addCaseStudy } from "../actions";
 
 export const metadata: Metadata = { title: "New case study" };
 
 export default async function NewCaseStudyPage() {
-  await requireAdmin();
+  await getSessionContext();
   return (
     <>
       <Link href="/case-studies" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">

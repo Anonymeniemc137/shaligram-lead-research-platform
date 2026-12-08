@@ -23,6 +23,7 @@ const startSchema = z.object({
   fileSize: z.number().int().positive().max(5 * 1024 * 1024),
   totalRows: z.number().int().min(1).max(100_000),
   mapping: z.record(z.string(), z.enum(fieldKeys).nullable()),
+  campaignId: z.string().uuid().nullable().optional(),
 });
 
 const batchSchema = z.object({
@@ -59,6 +60,7 @@ export async function startImport(input: z.infer<typeof startSchema>): Promise<A
       file_size_bytes: parsed.data.fileSize,
       total_rows: parsed.data.totalRows,
       column_mapping: mapping,
+      campaign_id: parsed.data.campaignId ?? null,
     })
     .select("id")
     .single();
@@ -79,7 +81,7 @@ export async function importBatch(input: z.infer<typeof batchSchema>): Promise<A
   // RLS guarantees the caller can only load their own (or, for admins, their org's) import.
   const { data: job, error: jobError } = await supabase
     .from("lead_imports")
-    .select("id, org_id, owner_id, column_mapping, status, imported_count, duplicate_count, suppressed_count, error_count, row_issues")
+    .select("id, org_id, owner_id, column_mapping, campaign_id, status, imported_count, duplicate_count, suppressed_count, error_count, row_issues")
     .eq("id", parsed.data.importId)
     .single();
   if (jobError || !job) return { ok: false, error: "Import not found." };
@@ -135,7 +137,7 @@ export async function importBatch(input: z.infer<typeof batchSchema>): Promise<A
       issues.push({ row: c.rowNumber, field: "email", message: `${c.lead.email} is already in your leads`, status: "duplicate" });
       continue;
     }
-    toInsert.push({ ...c.lead, org_id: ctx.orgId, owner_id: ctx.userId, import_id: job.id, raw: c.raw });
+    toInsert.push({ ...c.lead, org_id: ctx.orgId, owner_id: ctx.userId, import_id: job.id, raw: c.raw, campaign_id: (job as Record<string, unknown>).campaign_id ?? null });
   }
 
   let imported = 0;

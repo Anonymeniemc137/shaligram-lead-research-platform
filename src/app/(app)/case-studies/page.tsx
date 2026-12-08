@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { requireAdmin } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = { title: "Case studies" };
@@ -18,7 +18,7 @@ export default async function CaseStudiesPage({
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const sp = await searchParams;
-  const ctx = await requireAdmin();
+  const ctx = await getSessionContext();
   const supabase = await createClient();
 
   const { data: studies } = await supabase

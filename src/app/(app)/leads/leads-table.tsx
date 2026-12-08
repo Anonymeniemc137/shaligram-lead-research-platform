@@ -22,13 +22,31 @@ type Lead = {
   research_status: string;
   opportunity_score: number | null;
   priority: string | null;
+  campaign_id: string | null;
   created_at: string;
   owner: { full_name: string | null; email: string } | null;
 };
 
+/** Row highlight color for special statuses */
+function statusRowClass(status: string): string | undefined {
+  switch (status) {
+    case "interested":
+    case "meeting_booked":
+      return "bg-success/5 border-l-2 border-l-success";
+    case "converted":
+      return "bg-primary/5 border-l-2 border-l-primary";
+    case "not_interested":
+      return "bg-warning/5 border-l-2 border-l-warning";
+    case "do_not_contact":
+      return "bg-destructive/5 border-l-2 border-l-destructive";
+    default:
+      return undefined;
+  }
+}
+
 function formatDate(value: string, tz: string) {
   return new Intl.DateTimeFormat("en-GB", {
-    day: "2-digit", month: "short", year: "numeric",
+    day: "2-digit", month: "short",
     hour: "2-digit", minute: "2-digit", timeZone: tz,
   }).format(new Date(value));
 }
@@ -41,6 +59,7 @@ export function LeadsTable({
   pages,
   total,
   filters,
+  campaigns,
 }: {
   leads: Lead[];
   showAdmin: boolean;
@@ -48,7 +67,8 @@ export function LeadsTable({
   page: number;
   pages: number;
   total: number;
-  filters: { q: string; status: string; country: string; industry: string; owner: string };
+  filters: { q: string; status: string; country: string; industry: string; owner: string; campaign: string };
+  campaigns?: { id: string; name: string }[];
 }) {
   const pageHrefFn = (p: number) => {
     const sp = new URLSearchParams();
@@ -57,6 +77,7 @@ export function LeadsTable({
     if (filters.country) sp.set("country", filters.country);
     if (filters.industry) sp.set("industry", filters.industry);
     if (filters.owner) sp.set("owner", filters.owner);
+    if (filters.campaign) sp.set("campaign", filters.campaign);
     sp.set("page", String(p));
     return `/leads?${sp.toString()}`;
   };
@@ -74,11 +95,7 @@ export function LeadsTable({
 
   const toggleAll = useCallback(
     (checked: boolean) => {
-      if (checked) {
-        setSelected(new Set(leads.map((l) => l.id)));
-      } else {
-        setSelected(new Set());
-      }
+      setSelected(checked ? new Set(leads.map((l) => l.id)) : new Set());
     },
     [leads],
   );
@@ -91,8 +108,9 @@ export function LeadsTable({
       <LeadsToolbar
         selectedIds={[...selected]}
         onClear={() => setSelected(new Set())}
+        campaigns={campaigns}
       />
-      <Card>
+      <Card className="overflow-x-auto">
         <Table>
           <THead>
             <TR>
@@ -107,23 +125,24 @@ export function LeadsTable({
                 />
               </TH>
               <TH>Contact</TH>
-              <TH>Company</TH>
-              <TH>Industry</TH>
-              <TH>Country</TH>
-              <TH className="text-right">Employees</TH>
-              <TH>Research</TH>
+              <TH className="hidden lg:table-cell">Company</TH>
+              <TH className="hidden xl:table-cell">Industry</TH>
+              <TH className="hidden xl:table-cell">Country</TH>
+              <TH>Status</TH>
               <TH className="text-right">Score</TH>
-              <TH>Priority</TH>
-              {showAdmin ? <TH>BA</TH> : null}
-              <TH>Added</TH>
+              <TH className="hidden md:table-cell">Priority</TH>
+              {showAdmin ? <TH className="hidden lg:table-cell">BA</TH> : null}
+              <TH className="hidden md:table-cell">Added</TH>
             </TR>
           </THead>
           <TBody>
             {leads.map((lead) => {
               const ownerProfile = lead.owner;
               const name = [lead.first_name, lead.last_name].filter(Boolean).join(" ");
+              const selectedClass = selected.has(lead.id) ? "bg-primary/5" : undefined;
+              const statusClass = statusRowClass(lead.research_status);
               return (
-                <TR key={lead.id} className={selected.has(lead.id) ? "bg-primary/5" : undefined}>
+                <TR key={lead.id} className={selectedClass ?? statusClass}>
                   <TD>
                     <input
                       type="checkbox"
@@ -136,28 +155,27 @@ export function LeadsTable({
                   <TD>
                     <Link
                       href={`/leads/${lead.id}`}
-                      className="font-medium text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className="font-medium text-foreground hover:text-primary hover:underline"
                     >
                       {name || lead.email}
                     </Link>
                     <p className="text-xs text-muted-foreground">{lead.title ?? lead.email}</p>
                   </TD>
-                  <TD>
-                    {lead.company_name}
+                  <TD className="hidden lg:table-cell">
+                    <span className="text-sm">{lead.company_name}</span>
                     {lead.company_domain ? <p className="text-xs text-muted-foreground">{lead.company_domain}</p> : null}
                   </TD>
-                  <TD className="text-muted-foreground">{lead.industry ?? "—"}</TD>
-                  <TD className="text-muted-foreground">{lead.country ?? "—"}</TD>
-                  <TD className="tabular text-right text-muted-foreground">{lead.employee_count?.toLocaleString() ?? "—"}</TD>
+                  <TD className="hidden xl:table-cell text-muted-foreground">{lead.industry ?? "—"}</TD>
+                  <TD className="hidden xl:table-cell text-muted-foreground">{lead.country ?? "—"}</TD>
                   <TD>
                     <ResearchStatusBadge status={lead.research_status} />
                   </TD>
                   <TD className="tabular text-right font-medium">{lead.opportunity_score ?? "—"}</TD>
-                  <TD>
+                  <TD className="hidden md:table-cell">
                     <PriorityBadge priority={lead.priority} />
                   </TD>
-                  {showAdmin ? <TD className="text-muted-foreground">{ownerProfile?.full_name ?? ownerProfile?.email ?? "—"}</TD> : null}
-                  <TD className="whitespace-nowrap text-muted-foreground">{formatDate(lead.created_at, timezone)}</TD>
+                  {showAdmin ? <TD className="hidden lg:table-cell text-muted-foreground">{ownerProfile?.full_name ?? ownerProfile?.email ?? "—"}</TD> : null}
+                  <TD className="hidden md:table-cell whitespace-nowrap text-muted-foreground">{formatDate(lead.created_at, timezone)}</TD>
                 </TR>
               );
             })}

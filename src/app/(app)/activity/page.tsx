@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Activity } from "lucide-react";
 import { EmptyState, PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { requireAdmin } from "@/lib/auth";
@@ -9,6 +11,8 @@ import { createClient } from "@/lib/supabase/server";
 import { formatDateTime } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Activity log" };
+
+const PAGE_SIZE = 50;
 
 const TABLE_LABEL: Record<string, string> = {
   campaigns: "Campaign",
@@ -27,15 +31,24 @@ function describe(row: { table_name: string; action: string; old_data: unknown; 
   return hint ? String(hint).slice(0, 80) : "";
 }
 
-export default async function ActivityPage() {
+type SP = Promise<Record<string, string | string[] | undefined>>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
+
+export default async function ActivityPage({ searchParams }: { searchParams: SP }) {
+  const sp = await searchParams;
+  const page = Math.max(1, Number(one(sp.page)) || 1);
   const ctx = await requireAdmin();
   const supabase = await createClient();
-  const { data: rows } = await supabase
+
+  const { data: rows, count } = await supabase
     .from("audit_log")
-    .select("id, actor_id, table_name, row_id, action, old_data, new_data, created_at")
+    .select("id, actor_id, table_name, row_id, action, old_data, new_data, created_at", { count: "exact" })
     .eq("org_id", ctx.orgId)
     .order("created_at", { ascending: false })
-    .limit(200);
+    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1);
+
+  const total = count ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   const actorIds = [...new Set((rows ?? []).map((r) => r.actor_id).filter(Boolean))] as string[];
   const { data: actors } = actorIds.length
@@ -45,11 +58,11 @@ export default async function ActivityPage() {
 
   return (
     <>
-      <PageHeader title="Activity log" description="Who changed what, newest first. Shows the latest 200 changes." />
+      <PageHeader title="Activity log" description={`Who changed what, newest first. ${total.toLocaleString()} entries.`} />
       {!rows?.length ? (
         <EmptyState icon={<Activity />} title="No activity yet" />
       ) : (
-        <Card>
+        <Card className="overflow-x-auto">
           <Table>
             <THead>
               <TR>
@@ -76,6 +89,15 @@ export default async function ActivityPage() {
               ))}
             </TBody>
           </Table>
+          <div className="flex items-center justify-between border-t border-border px-4 py-3 text-sm text-muted-foreground">
+            <span className="tabular">
+              {((page - 1) * PAGE_SIZE + 1).toLocaleString()}–{Math.min(page * PAGE_SIZE, total).toLocaleString()} of {total.toLocaleString()}
+            </span>
+            <div className="flex gap-2">
+              {page > 1 && <Button asChild variant="secondary" size="sm"><Link href={`/activity?page=${page - 1}`}>Previous</Link></Button>}
+              {page < pages && <Button asChild variant="secondary" size="sm"><Link href={`/activity?page=${page + 1}`}>Next</Link></Button>}
+            </div>
+          </div>
         </Card>
       )}
     </>

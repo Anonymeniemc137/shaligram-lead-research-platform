@@ -46,13 +46,21 @@ export async function matchCaseStudies({
   lead: { company_name: string; industry: string | null; employee_count: number | null; title: string | null };
   signals: Array<{ category: string; title: string; explanation: string }>;
 }): Promise<void> {
-  // Load all case studies for this org
+  // Load all case studies for this org (global — all BAs can see them)
   const { data: studies } = await admin
     .from("case_studies")
-    .select("id, project_name, client_industry, client_description, business_problem, solution_delivered, technologies_used, project_outcomes, measurable_results, relevant_services")
+    .select("id, project_name, client_industry, client_description, business_problem, solution_delivered, technologies_used, project_outcomes, measurable_results, relevant_services, category")
     .eq("org_id", orgId);
 
   if (!studies?.length) return; // nothing to match
+
+  // Check if the lead is in a campaign with a category — prioritize matching case studies
+  const { data: leadRow } = await admin.from("leads").select("campaign_id").eq("id", leadId).single();
+  let campaignCategory: string | null = null;
+  if (leadRow?.campaign_id) {
+    const { data: camp } = await admin.from("campaigns").select("category").eq("id", leadRow.campaign_id).single();
+    campaignCategory = (camp?.category as string) ?? null;
+  }
 
   // Build the matching prompt
   const caseStudyList = (studies as CaseStudyRow[]).map((cs, i) => {
@@ -95,6 +103,7 @@ Pick the 2–3 case studies that best match this prospect. Match on:
 - Business problem similarity
 - Technology requirements indicated by the signals
 - Service relevance to the prospect's needs
+${campaignCategory ? `- PRIORITY: This prospect belongs to a campaign in the "${campaignCategory}" category — give higher scores to case studies in the same category.` : ""}
 
 For each match, explain specifically why this case study is relevant to THIS prospect.
 

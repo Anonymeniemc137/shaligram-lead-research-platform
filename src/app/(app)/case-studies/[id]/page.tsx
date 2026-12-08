@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { PageHeader } from "@/components/page-header";
-import { requireAdmin } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { CaseStudyForm } from "../case-study-form";
 import { updateCaseStudy } from "../actions";
@@ -18,7 +18,7 @@ export default async function EditCaseStudyPage({
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
 
-  const ctx = await requireAdmin();
+  const ctx = await getSessionContext();
   const supabase = await createClient();
   const { data: study } = await supabase
     .from("case_studies")
@@ -48,6 +48,7 @@ export default async function EditCaseStudyPage({
           measurable_results: study.measurable_results,
           relevant_services: study.relevant_services as string[],
           case_study_url: study.case_study_url,
+          category: study.category ?? null,
         }}
         action={updateCaseStudy}
         submitLabel="Update case study"

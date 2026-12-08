@@ -386,12 +386,20 @@ export async function runResearch(runId: string): Promise<void> {
     });
 
     // 10. Generate email sequence (non-critical — failures don't fail the run)
+    // Load sender name for email signatures
+    const { data: ownerProfile } = await admin
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", run.owner_id)
+      .single();
+
     try {
       const seqId = await generateEmailSequence({
         runId,
         orgId: run.org_id,
         leadId: run.lead_id,
         ownerId: run.owner_id,
+        senderName: ownerProfile?.full_name ?? ownerProfile?.email?.split("@")[0] ?? undefined,
       });
       if (seqId) {
         // Update lead status to drafted

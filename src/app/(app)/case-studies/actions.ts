@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/auth";
+import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
 function splitLines(value: string | null): string[] {
@@ -14,7 +14,7 @@ function splitLines(value: string | null): string[] {
 }
 
 export async function addCaseStudy(formData: FormData): Promise<void> {
-  const ctx = await requireAdmin();
+  const ctx = await getSessionContext();
   const supabase = await createClient();
 
   const { error } = await supabase.from("case_studies").insert({
@@ -29,6 +29,8 @@ export async function addCaseStudy(formData: FormData): Promise<void> {
     measurable_results: (formData.get("measurable_results") as string)?.trim() || null,
     relevant_services: splitLines(formData.get("relevant_services") as string),
     case_study_url: (formData.get("case_study_url") as string)?.trim() || null,
+    category: (formData.get("category") as string)?.trim() || null,
+    created_by: ctx.userId,
   });
 
   if (error) {
@@ -39,7 +41,7 @@ export async function addCaseStudy(formData: FormData): Promise<void> {
 }
 
 export async function updateCaseStudy(formData: FormData): Promise<void> {
-  const ctx = await requireAdmin();
+  const ctx = await getSessionContext();
   const supabase = await createClient();
   const id = formData.get("id") as string;
   if (!id) redirect("/case-studies?error=Missing+ID");
@@ -57,6 +59,7 @@ export async function updateCaseStudy(formData: FormData): Promise<void> {
       measurable_results: (formData.get("measurable_results") as string)?.trim() || null,
       relevant_services: splitLines(formData.get("relevant_services") as string),
       case_study_url: (formData.get("case_study_url") as string)?.trim() || null,
+      category: (formData.get("category") as string)?.trim() || null,
     })
     .eq("id", id)
     .eq("org_id", ctx.orgId);
@@ -69,7 +72,7 @@ export async function updateCaseStudy(formData: FormData): Promise<void> {
 }
 
 export async function deleteCaseStudy(formData: FormData): Promise<void> {
-  const ctx = await requireAdmin();
+  const ctx = await getSessionContext();
   const supabase = await createClient();
   const id = formData.get("id") as string;
   if (!id) return;

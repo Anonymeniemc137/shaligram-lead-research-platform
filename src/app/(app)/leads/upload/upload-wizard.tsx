@@ -27,7 +27,7 @@ function formatBytes(bytes: number) {
   return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function UploadWizard() {
+export function UploadWizard({ campaigns }: { campaigns: { id: string; name: string }[] }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<Stage>("choose");
   const [file, setFile] = useState<File | null>(null);
@@ -39,6 +39,7 @@ export function UploadWizard() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [totals, setTotals] = useState<BatchResult>({ imported: 0, duplicates: 0, suppressed: 0, errors: 0 });
   const [importId, setImportId] = useState<string | null>(null);
+  const [campaignId, setCampaignId] = useState<string>("");
 
   async function handleFile(f: File) {
     setError(null);
@@ -94,7 +95,7 @@ export function UploadWizard() {
     setStage("importing");
     setTotals({ imported: 0, duplicates: 0, suppressed: 0, errors: 0 });
 
-    const started = await startImport({ fileName: file.name, fileSize: file.size, totalRows: sheet.rows.length, mapping });
+    const started = await startImport({ fileName: file.name, fileSize: file.size, totalRows: sheet.rows.length, mapping, campaignId: campaignId || null });
     if (!started.ok) {
       setError(started.error);
       setStage("map");
@@ -346,6 +347,30 @@ export function UploadWizard() {
         </Card>
 
         <div className="space-y-5">
+          {/* Campaign selector */}
+          {campaigns.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Assign to campaign</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Select
+                  aria-label="Campaign"
+                  value={campaignId}
+                  onChange={(e) => setCampaignId(e.target.value)}
+                >
+                  <option value="">No campaign (import only)</option>
+                  {campaigns.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </Select>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  All imported leads will be assigned to this campaign.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader>
               <CardTitle>Before you import</CardTitle>

@@ -14,6 +14,7 @@ type CaseStudy = {
   measurable_results: string | null;
   relevant_services: string[];
   case_study_url: string | null;
+  category: string | null;
 };
 
 export function CaseStudyForm({
@@ -47,6 +48,14 @@ export function CaseStudyForm({
               id="client_industry"
               name="client_industry"
               defaultValue={study?.client_industry ?? ""}
+            />
+          </Field>
+          <Field label="Category" htmlFor="category" hint="Used to match case studies with campaigns of the same category.">
+            <Input
+              id="category"
+              name="category"
+              defaultValue={study?.category ?? ""}
+              placeholder="e.g. Web Development, Mobile, ERP, AI/ML"
             />
           </Field>
           <div className="md:col-span-2">
