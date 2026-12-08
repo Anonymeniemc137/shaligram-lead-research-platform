@@ -53,12 +53,43 @@ export default async function CampaignDetailPage({
     .single();
   if (!campaign) notFound();
 
-  // Load leads in campaign
-  const { data: campaignLeads } = await supabase
+  // Load leads assigned to this campaign (via leads.campaign_id)
+  const { data: directLeads } = await supabase
+    .from("leads")
+    .select("id, first_name, last_name, email, company_name, research_status, opportunity_score, created_at")
+    .eq("campaign_id", id)
+    .order("created_at", { ascending: false });
+
+  // Also load leads from the campaign_leads junction table (legacy/manual adds)
+  const { data: junctionLeads } = await supabase
     .from("campaign_leads")
     .select("id, status, added_at, lead:leads(id, first_name, last_name, email, company_name, research_status, opportunity_score)")
     .eq("campaign_id", id)
     .order("added_at", { ascending: false });
+
+  // Merge: direct leads + junction leads (deduplicated)
+  const directLeadIds = new Set((directLeads ?? []).map((l) => l.id));
+  const campaignLeads = [
+    ...(directLeads ?? []).map((l) => ({
+      id: l.id,
+      status: l.research_status,
+      added_at: l.created_at,
+      lead: l,
+      source: "direct" as const,
+    })),
+    ...(junctionLeads ?? [])
+      .filter((cl) => {
+        const lead = cl.lead as unknown as { id: string } | null;
+        return lead && !directLeadIds.has(lead.id);
+      })
+      .map((cl) => ({
+        id: cl.id,
+        status: cl.status,
+        added_at: cl.added_at,
+        lead: cl.lead as unknown as { id: string; first_name: string | null; last_name: string | null; email: string; company_name: string; research_status: string; opportunity_score: number | null },
+        source: "junction" as const,
+      })),
+  ];
 
   // Load assigned BAs
   const { data: members } = await supabase
@@ -111,9 +142,9 @@ export default async function CampaignDetailPage({
       {tab === "leads" ? (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <p className="text-sm text-muted-foreground">{(campaignLeads ?? []).length} lead{(campaignLeads ?? []).length !== 1 ? "s" : ""} in this campaign</p>
+            <p className="text-sm text-muted-foreground">{campaignLeads.length} lead{campaignLeads.length !== 1 ? "s" : ""} in this campaign</p>
           </div>
-          {(campaignLeads ?? []).length === 0 ? (
+          {campaignLeads.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border bg-card px-6 py-14 text-center">
               <p className="text-sm font-semibold text-foreground">No leads in this campaign</p>
               <p className="mt-1 text-sm text-muted-foreground">Go to the Leads page, select leads, and add them to a campaign.</p>
@@ -133,8 +164,8 @@ export default async function CampaignDetailPage({
                   </TR>
                 </THead>
                 <TBody>
-                  {(campaignLeads ?? []).map((cl) => {
-                    const lead = cl.lead as unknown as { id: string; first_name: string | null; last_name: string | null; email: string; company_name: string; research_status: string; opportunity_score: number | null } | null;
+                  {campaignLeads.map((cl) => {
+                    const lead = cl.lead as { id: string; first_name: string | null; last_name: string | null; email: string; company_name: string; research_status: string; opportunity_score: number | null } | null;
                     if (!lead) return null;
                     const name = [lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.email;
                     return (
@@ -251,6 +282,9 @@ export default async function CampaignDetailPage({
               </Field>
               <Field label="Target industry" htmlFor="target_industry">
                 <Input id="target_industry" name="target_industry" defaultValue={campaign.target_industry ?? ""} />
+              </Field>
+              <Field label="Category" htmlFor="category" hint="Matches case studies with the same category for context.">
+                <Input id="category" name="category" defaultValue={campaign.category ?? ""} placeholder="e.g. Web Development, Mobile, AI/ML" />
               </Field>
               <Field label="Sequence length" htmlFor="sequence_length" hint="1–10 emails">
                 <Input id="sequence_length" name="sequence_length" type="number" min={1} max={10} defaultValue={campaign.sequence_length} />

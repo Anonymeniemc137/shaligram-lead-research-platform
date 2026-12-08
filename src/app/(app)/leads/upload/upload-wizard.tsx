@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, UploadCloud, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, Plus, UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -19,7 +19,7 @@ import {
 } from "@/lib/leads/normalize";
 import { ACCEPTED_EXTENSIONS, MAX_FILE_BYTES, parseLeadFile, type ParsedSheet } from "@/lib/leads/parse-file";
 import { IMPORT_BATCH_SIZE } from "@/lib/leads/constants";
-import { finishImport, importBatch, startImport, type BatchResult } from "./actions";
+import { createCampaignInline, finishImport, importBatch, startImport, type BatchResult } from "./actions";
 
 type Stage = "choose" | "map" | "importing" | "done";
 
@@ -27,7 +27,7 @@ function formatBytes(bytes: number) {
   return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function UploadWizard({ campaigns }: { campaigns: { id: string; name: string }[] }) {
+export function UploadWizard({ campaigns: initialCampaigns }: { campaigns: { id: string; name: string }[] }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [stage, setStage] = useState<Stage>("choose");
   const [file, setFile] = useState<File | null>(null);
@@ -40,6 +40,28 @@ export function UploadWizard({ campaigns }: { campaigns: { id: string; name: str
   const [totals, setTotals] = useState<BatchResult>({ imported: 0, duplicates: 0, suppressed: 0, errors: 0 });
   const [importId, setImportId] = useState<string | null>(null);
   const [campaignId, setCampaignId] = useState<string>("");
+  const [campaigns, setCampaigns] = useState(initialCampaigns);
+  const [showNewCampaign, setShowNewCampaign] = useState(false);
+  const [newCampaignName, setNewCampaignName] = useState("");
+  const [creatingCampaign, setCreatingCampaign] = useState(false);
+
+  async function handleCreateCampaign() {
+    if (!newCampaignName.trim()) return;
+    setCreatingCampaign(true);
+    try {
+      const res = await createCampaignInline(newCampaignName);
+      if (res.ok) {
+        setCampaigns((prev) => [...prev, res.data]);
+        setCampaignId(res.data.id);
+        setNewCampaignName("");
+        setShowNewCampaign(false);
+      } else {
+        setError(res.error);
+      }
+    } finally {
+      setCreatingCampaign(false);
+    }
+  }
 
   async function handleFile(f: File) {
     setError(null);
@@ -348,28 +370,56 @@ export function UploadWizard({ campaigns }: { campaigns: { id: string; name: str
 
         <div className="space-y-5">
           {/* Campaign selector */}
-          {campaigns.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Assign to campaign</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <Select
-                  aria-label="Campaign"
-                  value={campaignId}
-                  onChange={(e) => setCampaignId(e.target.value)}
+          <Card>
+            <CardHeader>
+              <CardTitle>Assign to campaign</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Select
+                aria-label="Campaign"
+                value={campaignId}
+                onChange={(e) => setCampaignId(e.target.value)}
+              >
+                <option value="">No campaign (import only)</option>
+                {campaigns.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </Select>
+              {showNewCampaign ? (
+                <div className="space-y-2">
+                  <input
+                    type="text"
+                    placeholder="Campaign name"
+                    value={newCampaignName}
+                    onChange={(e) => setNewCampaignName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter") void handleCreateCampaign(); }}
+                    className="w-full rounded-md border border-border bg-background px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                    autoFocus
+                  />
+                  <div className="flex gap-2">
+                    <Button size="sm" disabled={!newCampaignName.trim() || creatingCampaign} onClick={() => void handleCreateCampaign()}>
+                      {creatingCampaign ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                      Create
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => { setShowNewCampaign(false); setNewCampaignName(""); }}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowNewCampaign(true)}
+                  className="flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
                 >
-                  <option value="">No campaign (import only)</option>
-                  {campaigns.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
-                  ))}
-                </Select>
-                <p className="mt-2 text-xs text-muted-foreground">
-                  All imported leads will be assigned to this campaign.
-                </p>
-              </CardContent>
-            </Card>
-          )}
+                  <Plus className="size-3.5" /> Create new campaign
+                </button>
+              )}
+              <p className="text-xs text-muted-foreground">
+                All imported leads will be assigned to the selected campaign.
+              </p>
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader>

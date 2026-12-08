@@ -5,6 +5,22 @@ import { redirect } from "next/navigation";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 
+export async function saveMyName(formData: FormData) {
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  const name = String(formData.get("full_name") ?? "").trim();
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ full_name: name || null })
+    .eq("id", ctx.userId);
+
+  if (error) redirect(`/account?error=${encodeURIComponent(error.message)}`);
+  revalidatePath("/account");
+  revalidatePath("/"); // refresh sidebar name
+  redirect("/account?saved=Name+saved.");
+}
+
 export async function saveMyApolloAccount(formData: FormData) {
   const ctx = await getSessionContext();
   const supabase = await createClient();

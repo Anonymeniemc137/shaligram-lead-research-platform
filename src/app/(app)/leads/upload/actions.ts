@@ -178,6 +178,20 @@ export async function importBatch(input: z.infer<typeof batchSchema>): Promise<A
   return { ok: true, data: result };
 }
 
+export async function createCampaignInline(name: string): Promise<ActionResult<{ id: string; name: string }>> {
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.length > 200) return { ok: false, error: "Campaign name must be between 1 and 200 characters." };
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("campaigns")
+    .insert({ org_id: ctx.orgId, owner_id: ctx.userId, name: trimmed, status: "draft" })
+    .select("id, name")
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, data: { id: data.id, name: data.name } };
+}
+
 export async function finishImport(importId: string, failed = false): Promise<ActionResult<null>> {
   if (!z.uuid().safeParse(importId).success) return { ok: false, error: "Invalid import." };
   const supabase = await createClient();

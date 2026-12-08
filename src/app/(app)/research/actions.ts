@@ -267,11 +267,22 @@ export async function recordConversion(formData: FormData): Promise<{ ok?: boole
   });
   if (error) return { error: error.message };
 
-  const statusMap: Record<string, string> = { reply_received: "interested", meeting_booked: "meeting_booked", client_converted: "converted" };
+  // Update lead status — use research_status text column
+  // These enum values must exist in lead_status enum (added in migration 20261207000001)
+  const statusMap: Record<string, string> = {
+    reply_received: "interested",
+    meeting_booked: "meeting_booked",
+    call_scheduled: "interested", // call scheduled = still interested stage
+    client_converted: "converted",
+  };
   const newStatus = statusMap[eventType];
-  if (newStatus) await supabase.from("leads").update({ research_status: newStatus }).eq("id", leadId);
+  if (newStatus) {
+    const { error: statusErr } = await supabase.from("leads").update({ research_status: newStatus }).eq("id", leadId);
+    if (statusErr) console.error("[recordConversion] Status update failed:", statusErr.message);
+  }
 
   revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/leads");
   revalidatePath("/analytics");
   return { ok: true };
 }
