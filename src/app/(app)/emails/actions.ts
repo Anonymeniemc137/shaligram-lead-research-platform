@@ -194,20 +194,18 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
   if (!emailAccountId) return { error: "No Apollo email account configured. Go to Settings → Integrations." };
 
   try {
-    let contactId = lead.apollo_contact_id;
-    if (!contactId) {
-      const contact = await createOrFindContact(lead.org_id, {
-        email: lead.email,
-        first_name: lead.first_name,
-        last_name: lead.last_name,
-        title: lead.title,
-        company_name: lead.company_name,
-        company_website: lead.company_website,
-        person_linkedin_url: lead.person_linkedin_url,
-      });
-      contactId = contact.apollo_contact_id;
-      await admin.from("leads").update({ apollo_contact_id: contactId }).eq("id", leadId);
-    }
+    // Always ensure a fresh Apollo contact — cached IDs can be stale
+    const contact = await createOrFindContact(lead.org_id, {
+      email: lead.email,
+      first_name: lead.first_name,
+      last_name: lead.last_name,
+      title: lead.title,
+      company_name: lead.company_name,
+      company_website: lead.company_website,
+      person_linkedin_url: lead.person_linkedin_url,
+    });
+    const contactId = contact.apollo_contact_id;
+    await admin.from("leads").update({ apollo_contact_id: contactId }).eq("id", leadId);
 
     const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, email.subject, email.body);
 

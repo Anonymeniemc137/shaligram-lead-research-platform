@@ -353,16 +353,16 @@ export async function sendSingleEmail(
   const apiKey = await getApolloKey(orgId);
   const result = (await apolloFetch(apiKey, "/emailer_messages", {
     method: "POST",
-    body: JSON.stringify({
+    body: {
       contact_id: contactId,
       email_account_id: emailAccountId,
       subject,
       body_html: body.replace(/\n/g, "<br>"),
-    }),
+    },
   })) as { emailer_message?: { id: string } };
 
   if (!result.emailer_message?.id) {
-    throw new Error("Apollo did not return an emailer_message ID.");
+    throw new Error("Apollo did not return an emailer_message ID. Response: " + JSON.stringify(result).slice(0, 300));
   }
 
   return { emailer_message_id: result.emailer_message.id };
