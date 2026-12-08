@@ -15,6 +15,7 @@ import {
   approveSequence,
   selectVersion,
   scheduleEmail,
+  sendEmailNow,
 } from "@/app/(app)/emails/actions";
 import { pushToApollo } from "@/app/(app)/emails/apollo-actions";
 
@@ -257,37 +258,57 @@ export function EmailsTab({
             </form>
           )}
 
-          {/* Schedule (approved emails only) */}
-          {email.status === "approved" && !email.scheduled_at && (
-            <form
-              action={async (fd: FormData) => {
-                // Convert local datetime to ISO with timezone so Supabase stores the correct UTC time
-                const localVal = fd.get("scheduled_at_local") as string;
-                if (localVal) {
-                  const isoWithTz = new Date(localVal).toISOString();
-                  fd.set("scheduled_at", isoWithTz);
+          {/* Send / Schedule (approved emails only) */}
+          {(email.status === "approved" || email.status === "scheduled") && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+              {/* Send now button */}
+              <form action={async (fd: FormData) => {
+                const res = await sendEmailNow(fd);
+                if (res?.error) {
+                  setDraftError(typeof res.error === "string" ? res.error : JSON.stringify(res.error));
+                } else {
+                  setDraftError(null);
                 }
-                await scheduleEmail(fd);
-              }}
-              className="flex items-center gap-2 border-t border-border pt-3"
-            >
-              <input type="hidden" name="email_id" value={email.id} />
-              <input type="hidden" name="lead_id" value={leadId} />
-              <input type="hidden" name="scheduled_at" value="" />
-              <Clock className="size-4 text-muted-foreground" />
-              <input
-                type="datetime-local"
-                name="scheduled_at_local"
-                className="rounded-md border border-border bg-background px-2 py-1 text-sm"
-                required
-              />
-              <Button type="submit" size="sm" variant="secondary">Schedule</Button>
-            </form>
+              }}>
+                <input type="hidden" name="email_id" value={email.id} />
+                <input type="hidden" name="lead_id" value={leadId} />
+                <Button type="submit" size="sm">
+                  <Send className="size-3.5" /> Send now
+                </Button>
+              </form>
+
+              {/* Schedule for later */}
+              {email.status === "approved" && !email.scheduled_at && (
+                <form
+                  action={async (fd: FormData) => {
+                    const localVal = fd.get("scheduled_at_local") as string;
+                    if (localVal) fd.set("scheduled_at", new Date(localVal).toISOString());
+                    await scheduleEmail(fd);
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <input type="hidden" name="email_id" value={email.id} />
+                  <input type="hidden" name="lead_id" value={leadId} />
+                  <input type="hidden" name="scheduled_at" value="" />
+                  <Clock className="size-4 text-muted-foreground" />
+                  <input
+                    type="datetime-local"
+                    name="scheduled_at_local"
+                    className="rounded-md border border-border bg-background px-2 py-1 text-sm"
+                    required
+                  />
+                  <Button type="submit" size="sm" variant="secondary">Schedule</Button>
+                </form>
+              )}
+            </div>
           )}
-          {email.scheduled_at && (
+          {email.scheduled_at && email.status === "scheduled" && (
             <p className="text-xs text-muted-foreground">
               Scheduled: {new Date(email.scheduled_at).toLocaleString()}
             </p>
+          )}
+          {email.status === "sent" && (
+            <p className="text-xs text-success">Sent ✓</p>
           )}
 
           {/* Approval info */}
@@ -354,16 +375,25 @@ export function EmailsTab({
           {allDrafts.length === 0 && sequence.status === "draft" && (
             <form action={async (fd: FormData) => {
               const res = await pushToApollo(fd);
-              if (res.error) alert(res.error);
+              if (res?.error) {
+                setDraftError(typeof res.error === "string" ? res.error : JSON.stringify(res.error));
+              } else {
+                setDraftError(null);
+              }
             }}>
               <input type="hidden" name="sequence_id" value={sequence.id} />
               <Button type="submit" size="sm" variant="primary">
-                <Send className="size-3.5" /> Send via Apollo
+                <Send className="size-3.5" /> Send all via Apollo
               </Button>
             </form>
           )}
         </div>
       </div>
+
+      {/* Error display */}
+      {draftError && (
+        <p className="rounded-md bg-destructive-soft px-3 py-2 text-sm text-destructive">{draftError}</p>
+      )}
 
       {/* Email 1: Side by side comparison */}
       {step1A && step1B && (

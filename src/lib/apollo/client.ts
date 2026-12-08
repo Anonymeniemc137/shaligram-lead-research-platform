@@ -340,6 +340,35 @@ export async function searchSentEmails(
 }
 
 // ---------------------------------------------------------------------------
+// Send a single email immediately via Apollo
+// ---------------------------------------------------------------------------
+
+export async function sendSingleEmail(
+  orgId: string,
+  contactId: string,
+  emailAccountId: string,
+  subject: string,
+  body: string,
+): Promise<{ emailer_message_id: string }> {
+  const apiKey = await getApolloKey(orgId);
+  const result = (await apolloFetch(apiKey, "/emailer_messages", {
+    method: "POST",
+    body: JSON.stringify({
+      contact_id: contactId,
+      email_account_id: emailAccountId,
+      subject,
+      body_html: body.replace(/\n/g, "<br>"),
+    }),
+  })) as { emailer_message?: { id: string } };
+
+  if (!result.emailer_message?.id) {
+    throw new Error("Apollo did not return an emailer_message ID.");
+  }
+
+  return { emailer_message_id: result.emailer_message.id };
+}
+
+// ---------------------------------------------------------------------------
 // Email accounts
 // ---------------------------------------------------------------------------
 

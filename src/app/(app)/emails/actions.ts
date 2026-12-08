@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { regenerateSingleEmail } from "@/lib/research/email-generation";
+import { sendSingleEmail, createOrFindContact } from "@/lib/apollo/client";
 
 /** Approve a single email. */
 export async function approveEmail(formData: FormData): Promise<void> {
@@ -148,4 +150,78 @@ export async function scheduleEmail(formData: FormData): Promise<void> {
 
   if (leadId) revalidatePath(`/leads/${leadId}`);
   revalidatePath("/sequences");
+}
+
+/** Send a single approved email immediately via Apollo. */
+export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  const admin = createAdminClient();
+  const emailId = formData.get("email_id") as string;
+  const leadId = formData.get("lead_id") as string;
+  if (!emailId || !leadId) return { error: "Missing email_id or lead_id." };
+
+  const { data: email } = await supabase
+    .from("sequence_emails")
+    .select("id, subject, body, status, sequence_id, org_id")
+    .eq("id", emailId)
+    .single();
+  if (!email) return { error: "Email not found." };
+  if (email.status !== "approved" && email.status !== "scheduled") {
+    return { error: "Only approved or scheduled emails can be sent." };
+  }
+
+  const { data: lead } = await supabase
+    .from("leads")
+    .select("id, email, first_name, last_name, title, company_name, company_website, person_linkedin_url, apollo_contact_id, org_id")
+    .eq("id", leadId)
+    .single();
+  if (!lead) return { error: "Lead not found." };
+
+  // Per-BA account first, then org default
+  const { data: membership } = await supabase
+    .from("memberships")
+    .select("apollo_email_account_id")
+    .eq("user_id", ctx.userId)
+    .eq("org_id", lead.org_id)
+    .single();
+  const { data: secrets } = await admin
+    .from("org_secrets")
+    .select("apollo_email_account_id")
+    .eq("org_id", lead.org_id)
+    .single();
+  const emailAccountId = membership?.apollo_email_account_id || secrets?.apollo_email_account_id;
+  if (!emailAccountId) return { error: "No Apollo email account configured. Go to Settings → Integrations." };
+
+  try {
+    let contactId = lead.apollo_contact_id;
+    if (!contactId) {
+      const contact = await createOrFindContact(lead.org_id, {
+        email: lead.email,
+        first_name: lead.first_name,
+        last_name: lead.last_name,
+        title: lead.title,
+        company_name: lead.company_name,
+        company_website: lead.company_website,
+        person_linkedin_url: lead.person_linkedin_url,
+      });
+      contactId = contact.apollo_contact_id;
+      await admin.from("leads").update({ apollo_contact_id: contactId }).eq("id", leadId);
+    }
+
+    const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, email.subject, email.body);
+
+    await admin.from("sequence_emails").update({ status: "sent", scheduled_at: new Date().toISOString() }).eq("id", emailId);
+    await admin.from("leads").update({ research_status: "sending" }).eq("id", leadId);
+    await admin.from("engagement_events").insert({
+      org_id: lead.org_id, lead_id: leadId, event_type: "sent", apollo_message_id: result.emailer_message_id,
+    });
+
+    revalidatePath(`/leads/${leadId}`);
+    revalidatePath("/sequences");
+    revalidatePath("/analytics");
+    return { ok: true };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Failed to send via Apollo." };
+  }
 }
