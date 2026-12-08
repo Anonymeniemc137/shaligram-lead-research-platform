@@ -10,6 +10,7 @@ import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDateTime } from "@/lib/utils";
 import { pushToApollo } from "@/app/(app)/emails/apollo-actions";
+import { processOverdueEmailsInBackground } from "@/lib/scheduled-email-check";
 
 export const metadata: Metadata = { title: "Sequences" };
 
@@ -24,6 +25,9 @@ export default async function SequencesPage({ searchParams }: { searchParams: SP
   const ctx = await getSessionContext();
   const admin = isAdmin(ctx);
   const supabase = await createClient();
+
+  // Fire-and-forget: process any overdue scheduled emails
+  processOverdueEmailsInBackground();
 
   let query = supabase
     .from("sequences")

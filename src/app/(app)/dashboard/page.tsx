@@ -10,6 +10,7 @@ import { MetricCard, DonutChart, FunnelChart, HorizontalBarChart } from "@/compo
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDateTime } from "@/lib/utils";
+import { processOverdueEmailsInBackground } from "@/lib/scheduled-email-check";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -21,6 +22,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const ctx = await getSessionContext();
   const admin = isAdmin(ctx);
   const supabase = await createClient();
+
+  // Fire-and-forget: process any overdue scheduled emails
+  processOverdueEmailsInBackground();
 
   // ── Parallel queries ──────────────────────────────────────────────
   const [
