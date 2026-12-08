@@ -14,6 +14,9 @@ import { syncEngagement } from "@/app/(app)/emails/apollo-actions";
 
 export const metadata: Metadata = { title: "Analytics" };
 
+// Statuses that mean "not yet researched" — everything else counts as researched
+const PRE_RESEARCH = new Set(["new", "queued", "researching"]);
+
 type SP = Promise<Record<string, string | string[] | undefined>>;
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
 
@@ -68,8 +71,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
 
   // Run ALL queries in parallel instead of sequentially
   const [
-    totalLeadsRes,
-    researchedRes,
+    pipelineRes,
     sentRes,
     deliveredRes,
     openedRes,
@@ -81,16 +83,14 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     meetingRes,
     contactedRes,
     scheduledRes,
-    scoreRes,
-    pipelineRes,
     campaignsRes,
     highPriorityRes,
     allCampaignsRes,
     allMembersRes,
     conversionRes,
   ] = await Promise.all([
-    supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId),
-    supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("research_status", "research_completed"),
+    // Single query for ALL leads — compute total, researched, pipeline and avg score from this
+    supabase.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId),
     eventCount("sent"),
     eventCount("delivered"),
     eventCount("opened", true),
@@ -102,8 +102,6 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     eventCount("meeting_booked"),
     supabase.from("engagement_events").select("lead_id").eq("org_id", ctx.orgId).eq("event_type", "sent"),
     supabase.from("sequence_emails").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("status", "scheduled"),
-    supabase.from("leads").select("opportunity_score").eq("org_id", ctx.orgId).not("opportunity_score", "is", null),
-    supabase.from("leads").select("research_status").eq("org_id", ctx.orgId),
     supabase.from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20),
     supabase.from("leads").select("id, first_name, last_name, email, company_name, opportunity_score, research_status, manual_priority").eq("org_id", ctx.orgId).eq("priority", "high").order("opportunity_score", { ascending: false }).limit(10),
     supabase.from("campaigns").select("id, name").eq("org_id", ctx.orgId),
@@ -112,8 +110,24 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     supabase.from("conversion_events").select("event_type").eq("org_id", ctx.orgId),
   ]);
 
-  const totalLeads = totalLeadsRes.count ?? 0;
-  const researchedCount = researchedRes.count ?? 0;
+  // Compute all lead counts from pipeline data
+  const allLeads = pipelineRes.data ?? [];
+  const totalLeads = allLeads.length;
+
+  const pipeline = new Map<string, number>();
+  let researchedCount = 0;
+  const scores: number[] = [];
+
+  for (const l of allLeads) {
+    const s = l.research_status as string;
+    pipeline.set(s, (pipeline.get(s) ?? 0) + 1);
+    // "Researched" = any lead past the research stage (not new/queued/researching/failed)
+    if (!PRE_RESEARCH.has(s) && s !== "failed") researchedCount++;
+    if (l.opportunity_score != null) scores.push(l.opportunity_score as number);
+  }
+
+  const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+
   const sentCount = sentRes.count ?? 0;
   const deliveredCount = deliveredRes.count ?? 0;
   const openedCount = openedRes.count ?? 0;
@@ -125,14 +139,6 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
   const meetingCount = meetingRes.count ?? 0;
   const contactedCount = new Set((contactedRes.data ?? []).map((e) => e.lead_id)).size;
   const scheduledCount = scheduledRes.count ?? 0;
-
-  const scores = (scoreRes.data ?? []).map((l) => l.opportunity_score as number);
-  const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
-
-  const pipeline = new Map<string, number>();
-  for (const l of pipelineRes.data ?? []) {
-    pipeline.set(l.research_status, (pipeline.get(l.research_status) ?? 0) + 1);
-  }
 
   // Conversion tracking counters
   const conversionCounts = new Map<string, number>();
@@ -151,17 +157,23 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     const perfs = await Promise.all(
       allMembers.map(async (m) => {
         const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
-        const [lc, rc, bs] = await Promise.all([
-          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id),
-          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id).eq("research_status", "research_completed"),
-          supabase.from("leads").select("opportunity_score").eq("org_id", ctx.orgId).eq("owner_id", m.user_id).not("opportunity_score", "is", null),
-        ]);
-        const sc = (bs.data ?? []).map((l) => l.opportunity_score as number);
+        const { data: baLeads } = await supabase
+          .from("leads")
+          .select("research_status, opportunity_score")
+          .eq("org_id", ctx.orgId)
+          .eq("owner_id", m.user_id);
+        const bl = baLeads ?? [];
+        let researched = 0;
+        const baScores: number[] = [];
+        for (const l of bl) {
+          if (!PRE_RESEARCH.has(l.research_status) && l.research_status !== "failed") researched++;
+          if (l.opportunity_score != null) baScores.push(l.opportunity_score as number);
+        }
         return {
           name: p?.full_name ?? p?.email ?? "Unknown",
-          leads: lc.count ?? 0,
-          researched: rc.count ?? 0,
-          avgScore: sc.length ? Math.round(sc.reduce((a, b) => a + b, 0) / sc.length) : 0,
+          leads: bl.length,
+          researched,
+          avgScore: baScores.length ? Math.round(baScores.reduce((a, b) => a + b, 0) / baScores.length) : 0,
         };
       }),
     );

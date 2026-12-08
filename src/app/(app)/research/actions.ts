@@ -267,8 +267,7 @@ export async function recordConversion(formData: FormData): Promise<{ ok?: boole
   });
   if (error) return { error: error.message };
 
-  // Update lead status — use research_status text column
-  // These enum values must exist in lead_status enum (added in migration 20261207000001)
+  // Update lead research_status — these enum values added in migration 20261208000001
   const statusMap: Record<string, string> = {
     reply_received: "interested",
     meeting_booked: "meeting_booked",
@@ -284,5 +283,6 @@ export async function recordConversion(formData: FormData): Promise<{ ok?: boole
   revalidatePath(`/leads/${leadId}`);
   revalidatePath("/leads");
   revalidatePath("/analytics");
+  revalidatePath("/dashboard");
   return { ok: true };
 }

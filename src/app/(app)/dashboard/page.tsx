@@ -13,87 +13,113 @@ import { formatDateTime } from "@/lib/utils";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
+// Statuses that mean "not yet researched" — everything else counts as researched
+const PRE_RESEARCH = new Set(["new", "queued", "researching"]);
+
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const ctx = await getSessionContext();
   const admin = isAdmin(ctx);
   const supabase = await createClient();
 
-  const countLeads = (status?: string) => {
-    let q = supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId);
-    if (!admin) q = q.eq("owner_id", ctx.userId);
-    if (status) q = q.eq("research_status", status);
-    return q;
-  };
-
-  const countEvents = (type: string) => {
-    let q = supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", type);
-    return q;
-  };
-
+  // ── Parallel queries ──────────────────────────────────────────────
   const [
-    total, researched, failed, queued,
+    pipelineRes,  // ALL leads with their research_status — single source of truth for counts
     sentEv, deliveredEv, openedEv, repliedEv,
-    campaigns, imports, topLeads, pipelineData,
-    usageCost, baMembers,
+    campaignsRes, importsRes, topLeadsRes,
+    usageCostRes, baMembersRes,
   ] = await Promise.all([
-    countLeads(),
-    countLeads("research_completed"),
-    countLeads("failed"),
-    countLeads("queued"),
-    countEvents("sent"),
-    countEvents("delivered"),
-    countEvents("opened"),
-    countEvents("replied"),
+    // Pipeline: fetch every lead's status so we can compute all counts from one query
+    (() => {
+      let q = supabase.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId);
+      if (!admin) q = q.eq("owner_id", ctx.userId);
+      return q;
+    })(),
+
+    // Engagement events
+    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "sent"),
+    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "delivered"),
+    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "opened"),
+    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "replied"),
+
+    // Campaigns
     supabase.from("campaigns").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).in("status", ["draft", "active"]),
+
+    // Recent imports
     supabase.from("lead_imports").select("id, file_name, imported_count, status, created_at").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(5),
+
+    // Top prospects by score
     (() => {
       let q = supabase.from("leads").select("id, first_name, last_name, company_name, opportunity_score, priority").eq("org_id", ctx.orgId).not("opportunity_score", "is", null).order("opportunity_score", { ascending: false }).limit(5);
       if (!admin) q = q.eq("owner_id", ctx.userId);
       return q;
     })(),
-    (() => {
-      let q = supabase.from("leads").select("research_status").eq("org_id", ctx.orgId);
-      if (!admin) q = q.eq("owner_id", ctx.userId);
-      return q;
-    })(),
+
     // Admin: total API cost
     admin
       ? supabase.from("usage_log").select("cost_usd").eq("org_id", ctx.orgId)
       : Promise.resolve({ data: null }),
+
     // Admin: BA performance
     admin
       ? supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId)
       : Promise.resolve({ data: null }),
   ]);
 
+  // ── Compute all lead counts from pipeline data ────────────────────
+  const allLeads = pipelineRes.data ?? [];
+  const totalCount = allLeads.length;
+
   const pipeline = new Map<string, number>();
-  for (const l of pipelineData.data ?? []) {
-    pipeline.set(l.research_status, (pipeline.get(l.research_status) ?? 0) + 1);
+  let researchedCount = 0;
+  let failedCount = 0;
+  let queuedCount = 0;
+  const scores: number[] = [];
+
+  for (const l of allLeads) {
+    const s = l.research_status as string;
+    pipeline.set(s, (pipeline.get(s) ?? 0) + 1);
+
+    // "Researched" = any lead past the research stage (not new/queued/researching/failed)
+    if (!PRE_RESEARCH.has(s) && s !== "failed") researchedCount++;
+    if (s === "failed") failedCount++;
+    if (s === "queued") queuedCount++;
+    if (l.opportunity_score != null) scores.push(l.opportunity_score as number);
   }
 
-  const totalCount = total.count ?? 0;
+  const avgScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
+
   const sentCount = sentEv.count ?? 0;
   const deliveredCount = deliveredEv.count ?? 0;
   const openedCount = openedEv.count ?? 0;
   const repliedCount = repliedEv.count ?? 0;
-  const totalCost = (usageCost?.data ?? []).reduce((s, r) => s + ((r as { cost_usd: number }).cost_usd ?? 0), 0);
+  const totalCost = (usageCostRes?.data ?? []).reduce((s, r) => s + ((r as { cost_usd: number }).cost_usd ?? 0), 0);
 
-  // Admin: BA performance data
+  // ── Admin: BA performance ────────────────────────────────────────
   let baPerf: { name: string; leads: number; researched: number; avgScore: number }[] = [];
-  if (admin && baMembers?.data?.length) {
+  if (admin && baMembersRes?.data?.length) {
     baPerf = await Promise.all(
-      (baMembers.data as { user_id: string; profiles: unknown }[]).map(async (m) => {
+      (baMembersRes.data as { user_id: string; profiles: unknown }[]).map(async (m) => {
         const p = m.profiles as { full_name: string | null; email: string } | null;
-        const [lc, rc] = await Promise.all([
-          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id),
-          supabase.from("leads").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("owner_id", m.user_id).eq("research_status", "research_completed"),
-        ]);
+        const { data: baLeads } = await supabase
+          .from("leads")
+          .select("research_status, opportunity_score")
+          .eq("org_id", ctx.orgId)
+          .eq("owner_id", m.user_id);
+
+        const bl = baLeads ?? [];
+        let researched = 0;
+        const baScores: number[] = [];
+        for (const l of bl) {
+          if (!PRE_RESEARCH.has(l.research_status) && l.research_status !== "failed") researched++;
+          if (l.opportunity_score != null) baScores.push(l.opportunity_score as number);
+        }
+
         return {
           name: p?.full_name ?? p?.email ?? "Unknown",
-          leads: lc.count ?? 0,
-          researched: rc.count ?? 0,
-          avgScore: 0,
+          leads: bl.length,
+          researched,
+          avgScore: baScores.length ? Math.round(baScores.reduce((a, b) => a + b, 0) / baScores.length) : 0,
         };
       }),
     );
@@ -125,20 +151,20 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       {/* KPI Metrics */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
         <MetricCard label={admin ? "Total prospects (org)" : "My prospects"} value={totalCount} />
-        <MetricCard label="Researched" value={researched.count ?? 0} hint={pct(researched.count ?? 0, totalCount)} />
+        <MetricCard label="Researched" value={researchedCount} hint={pct(researchedCount, totalCount)} />
+        <MetricCard label="Avg. score" value={avgScore} hint="out of 100" />
         <MetricCard label="Emails sent" value={sentCount} />
         <MetricCard label="Opened" value={openedCount} hint={pct(openedCount, deliveredCount)} />
-        <MetricCard label="Replied" value={repliedCount} hint={pct(repliedCount, deliveredCount)} />
-        <MetricCard label="Active campaigns" value={campaigns.count ?? 0} />
+        <MetricCard label="Active campaigns" value={campaignsRes.count ?? 0} />
       </div>
 
       {/* Admin-only: cost + BA performance */}
       {admin && (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <MetricCard label="Total API cost" value={`$${totalCost.toFixed(2)}`} hint="Research + emails" />
-          <MetricCard label="Queued" value={queued.count ?? 0} />
-          <MetricCard label="Failed" value={failed.count ?? 0} />
-          <MetricCard label="Team size" value={baMembers?.data?.length ?? 0} hint="BAs in this org" />
+          <MetricCard label="Queued" value={queuedCount} />
+          <MetricCard label="Failed" value={failedCount} />
+          <MetricCard label="Team size" value={baMembersRes?.data?.length ?? 0} hint="BAs in this org" />
         </div>
       )}
 
@@ -170,7 +196,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <FunnelChart
               steps={[
                 { label: "Prospects", value: totalCount },
-                { label: "Researched", value: researched.count ?? 0, pct: pct(researched.count ?? 0, totalCount) },
+                { label: "Researched", value: researchedCount, pct: pct(researchedCount, totalCount) },
                 { label: "Sent", value: sentCount, pct: pct(sentCount, totalCount) },
                 { label: "Delivered", value: deliveredCount, pct: pct(deliveredCount, sentCount) },
                 { label: "Opened", value: openedCount, pct: pct(openedCount, deliveredCount) },
@@ -187,8 +213,25 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <CardHeader><CardTitle>BA workload</CardTitle></CardHeader>
           <CardContent>
             <HorizontalBarChart
-              items={baPerf.map((b) => ({ label: b.name, value: b.leads }))}
+              items={baPerf.map((b) => ({ label: `${b.name} (${b.researched}/${b.leads})`, value: b.leads }))}
             />
+            <div className="mt-4">
+              <Table>
+                <THead>
+                  <TR><TH>BA</TH><TH className="text-right">Leads</TH><TH className="text-right">Researched</TH><TH className="text-right">Avg. score</TH></TR>
+                </THead>
+                <TBody>
+                  {baPerf.map((b, i) => (
+                    <TR key={i}>
+                      <TD>{b.name}</TD>
+                      <TD className="tabular text-right">{b.leads}</TD>
+                      <TD className="tabular text-right">{b.researched}</TD>
+                      <TD className="tabular text-right font-medium">{b.avgScore || "—"}</TD>
+                    </TR>
+                  ))}
+                </TBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -199,14 +242,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <CardHeader>
             <div className="flex items-center justify-between">
               <CardTitle>Top prospects</CardTitle>
-              <Button asChild variant="ghost" size="sm"><Link href="/leads?status=research_completed">View all</Link></Button>
+              <Button asChild variant="ghost" size="sm"><Link href="/leads">View all</Link></Button>
             </div>
           </CardHeader>
-          {topLeads.data?.length ? (
+          {topLeadsRes.data?.length ? (
             <Table>
               <THead><TR><TH>Contact</TH><TH>Company</TH><TH className="text-right">Score</TH><TH>Priority</TH></TR></THead>
               <TBody>
-                {topLeads.data.map((lead) => (
+                {topLeadsRes.data.map((lead) => (
                   <TR key={lead.id}>
                     <TD><Link href={`/leads/${lead.id}`} className="font-medium hover:text-primary hover:underline">
                       {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "—"}
@@ -231,11 +274,11 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               <Button asChild variant="ghost" size="sm"><Link href="/leads/imports">View all</Link></Button>
             </div>
           </CardHeader>
-          {imports.data?.length ? (
+          {importsRes.data?.length ? (
             <Table>
               <THead><TR><TH>File</TH><TH>Status</TH><TH className="text-right">Imported</TH><TH>Uploaded</TH></TR></THead>
               <TBody>
-                {imports.data.map((imp) => (
+                {importsRes.data.map((imp) => (
                   <TR key={imp.id}>
                     <TD><Link href={`/leads/imports/${imp.id}`} className="font-medium hover:text-primary hover:underline">{imp.file_name}</Link></TD>
                     <TD><ImportStatusBadge status={imp.status} /></TD>
