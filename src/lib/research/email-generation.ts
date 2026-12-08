@@ -166,16 +166,41 @@ Return ONLY valid JSON (no markdown, no code fences):
     const fullText = textParts.join("\n").trim();
     if (!fullText) throw new Error("Claude returned no text content for email generation.");
 
+    // Extract JSON from Claude's response — it may wrap it in markdown fences or extra text
     let jsonStr = fullText;
+
+    // Strip markdown code fences
     const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fenceMatch) jsonStr = fenceMatch[1].trim();
+
+    // If still not starting with [, find the first [ and last ]
+    if (!jsonStr.startsWith("[")) {
+      const start = jsonStr.indexOf("[");
+      const end = jsonStr.lastIndexOf("]");
+      if (start !== -1 && end > start) {
+        jsonStr = jsonStr.slice(start, end + 1);
+      }
+    }
 
     let emails: GeneratedEmail[];
     try {
       emails = JSON.parse(jsonStr);
     } catch (parseErr) {
-      console.error("[email-gen] JSON parse failed. Raw text:", fullText.slice(0, 500));
-      throw new Error("Could not parse Claude's email response as JSON.");
+      // Try to repair truncated JSON — add missing closing brackets
+      let repaired = jsonStr;
+      if (!repaired.endsWith("]")) {
+        // Find last complete object by looking for the last }
+        const lastBrace = repaired.lastIndexOf("}");
+        if (lastBrace > 0) {
+          repaired = repaired.slice(0, lastBrace + 1) + "]";
+        }
+      }
+      try {
+        emails = JSON.parse(repaired);
+      } catch {
+        console.error("[email-gen] JSON parse failed. Raw (first 800 chars):", fullText.slice(0, 800));
+        throw new Error("Could not parse Claude's email response as JSON.");
+      }
     }
     if (!Array.isArray(emails) || emails.length < 5) {
       throw new Error(`Expected at least 5 emails, got ${Array.isArray(emails) ? emails.length : "non-array"}.`);
