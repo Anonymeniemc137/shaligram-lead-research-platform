@@ -5,7 +5,7 @@ import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { regenerateSingleEmail } from "@/lib/research/email-generation";
-import { sendSingleEmail, createOrFindContact } from "@/lib/apollo/client";
+import { sendSingleEmail, createOrFindContact, listEmailAccounts } from "@/lib/apollo/client";
 
 /** Approve a single email. */
 export async function approveEmail(formData: FormData): Promise<void> {
@@ -194,7 +194,13 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
   if (!emailAccountId) return { error: "No Apollo email account configured. Go to Settings → Integrations." };
 
   try {
-    // Always ensure a fresh Apollo contact — cached IDs can be stale
+    // Look up the sender email address from Apollo
+    const accounts = await listEmailAccounts(lead.org_id);
+    const senderAccount = accounts.find((a) => a.id === emailAccountId);
+    if (!senderAccount) return { error: `Apollo email account ${emailAccountId} not found. Check Settings → Integrations.` };
+    if (!senderAccount.active) return { error: `Apollo mailbox ${senderAccount.email} is not active. Reconnect it in Apollo.` };
+
+    // Ensure a fresh Apollo contact
     const contact = await createOrFindContact(lead.org_id, {
       email: lead.email,
       first_name: lead.first_name,
@@ -207,7 +213,7 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
     const contactId = contact.apollo_contact_id;
     await admin.from("leads").update({ apollo_contact_id: contactId }).eq("id", leadId);
 
-    const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, email.subject, email.body);
+    const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, senderAccount.email, email.subject, email.body);
 
     await admin.from("sequence_emails").update({ status: "sent", scheduled_at: new Date().toISOString() }).eq("id", emailId);
     await admin.from("leads").update({ research_status: "sending" }).eq("id", leadId);

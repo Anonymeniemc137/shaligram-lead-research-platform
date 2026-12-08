@@ -343,29 +343,57 @@ export async function searchSentEmails(
 // Send a single email immediately via Apollo
 // ---------------------------------------------------------------------------
 
+/**
+ * Send a single email via Apollo. Two-step process:
+ * 1. Create a draft message (POST /emailer_messages)
+ * 2. Send it immediately (POST /emailer_messages/{id}/send)
+ *
+ * @param senderEmail — the email address of the mailbox (for the send_from param)
+ */
 export async function sendSingleEmail(
   orgId: string,
   contactId: string,
   emailAccountId: string,
+  senderEmail: string,
   subject: string,
   body: string,
-): Promise<{ emailer_message_id: string }> {
+): Promise<{ emailer_message_id: string; status: string }> {
   const apiKey = await getApolloKey(orgId);
-  const result = (await apolloFetch(apiKey, "/emailer_messages", {
+
+  // Step 1: Create the draft
+  const draft = (await apolloFetch(apiKey, "/emailer_messages", {
     method: "POST",
     body: {
       contact_id: contactId,
-      email_account_id: emailAccountId,
       subject,
       body_html: body.replace(/\n/g, "<br>"),
     },
   })) as { emailer_message?: { id: string } };
 
-  if (!result.emailer_message?.id) {
-    throw new Error("Apollo did not return an emailer_message ID. Response: " + JSON.stringify(result).slice(0, 300));
+  const messageId = draft.emailer_message?.id;
+  if (!messageId) {
+    throw new Error("Apollo did not return a draft message ID. Response: " + JSON.stringify(draft).slice(0, 300));
   }
 
-  return { emailer_message_id: result.emailer_message.id };
+  // Step 2: Send the draft immediately
+  const sendResult = (await apolloFetch(apiKey, `/emailer_messages/${messageId}/send`, {
+    method: "POST",
+    body: {
+      send_from: {
+        email_account_id: emailAccountId,
+        email: senderEmail,
+      },
+    },
+  })) as { emailer_message?: { id: string; status?: string }; status?: string };
+
+  const status = sendResult.emailer_message?.status ?? sendResult.status ?? "unknown";
+
+  // Check for failure
+  if (status === "failed") {
+    throw new Error("Apollo send failed. Response: " + JSON.stringify(sendResult).slice(0, 500));
+  }
+
+  return { emailer_message_id: messageId, status };
 }
 
 // ---------------------------------------------------------------------------

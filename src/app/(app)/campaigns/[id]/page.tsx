@@ -54,11 +54,13 @@ export default async function CampaignDetailPage({
   if (!campaign) notFound();
 
   // Load leads assigned to this campaign (via leads.campaign_id)
-  const { data: directLeads } = await supabase
+  const { data: directLeads, error: directErr } = await supabase
     .from("leads")
     .select("id, first_name, last_name, email, company_name, research_status, opportunity_score, created_at")
+    .eq("org_id", ctx.orgId)
     .eq("campaign_id", id)
     .order("created_at", { ascending: false });
+  if (directErr) console.error("[campaign] directLeads error:", directErr.message);
 
   // Also load leads from the campaign_leads junction table (legacy/manual adds)
   const { data: junctionLeads } = await supabase
