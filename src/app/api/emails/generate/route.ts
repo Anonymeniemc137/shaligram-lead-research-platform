@@ -29,7 +29,7 @@ export async function POST(request: Request) {
 
     // Check if the lead already has a sequence
     const { data: existing } = await supabase
-      .from("email_sequences")
+      .from("sequences")
       .select("id")
       .eq("lead_id", lead_id)
       .limit(1);
@@ -73,16 +73,23 @@ export async function POST(request: Request) {
       .eq("id", ctx.userId)
       .single();
 
-    const seqId = await generateEmailSequence({
-      runId: run.id,
-      orgId: lead.org_id,
-      leadId: lead_id,
-      ownerId: lead.owner_id,
-      senderName: profile?.full_name ?? profile?.email?.split("@")[0] ?? undefined,
-    });
+    let seqId: string | null;
+    try {
+      seqId = await generateEmailSequence({
+        runId: run.id,
+        orgId: lead.org_id,
+        leadId: lead_id,
+        ownerId: lead.owner_id,
+        senderName: profile?.full_name ?? profile?.email?.split("@")[0] ?? undefined,
+      });
+    } catch (genErr) {
+      const msg = genErr instanceof Error ? genErr.message : "Unknown email generation error.";
+      console.error("[emails/generate] generateEmailSequence threw:", msg);
+      return NextResponse.json({ error: msg }, { status: 500 });
+    }
 
     if (!seqId) {
-      return NextResponse.json({ error: "Email generation returned no results." }, { status: 500 });
+      return NextResponse.json({ error: "Email generation returned no sequence ID." }, { status: 500 });
     }
 
     // Update lead status to drafted

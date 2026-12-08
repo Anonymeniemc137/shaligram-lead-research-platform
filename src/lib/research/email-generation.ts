@@ -37,7 +37,8 @@ export async function generateEmailSequence(input: EmailGenerationInput): Promis
     admin.from("case_study_matches").select("*, case_study:case_studies(*)").eq("lead_id", input.leadId).order("relevance_score", { ascending: false }).limit(3),
   ]);
 
-  if (!lead || !org) return null;
+  if (!lead) throw new Error("Lead not found in DB.");
+  if (!org) throw new Error("Organization not found in DB.");
 
   // Load the latest research summary
   const { data: latestRun } = await admin
@@ -53,7 +54,7 @@ export async function generateEmailSequence(input: EmailGenerationInput): Promis
     .eq("org_id", input.orgId)
     .single();
 
-  if (!secrets?.anthropic_api_key_enc) return null;
+  if (!secrets?.anthropic_api_key_enc) throw new Error("No Anthropic API key configured. Go to Settings → Integrations.");
 
   const apiKey = decryptSecret(secrets.anthropic_api_key_enc);
   const model = (org.claude_model as string) || "claude-sonnet-4-5";
@@ -160,15 +161,25 @@ Return ONLY valid JSON (no markdown, no code fences):
       messages: [{ role: "user", content: prompt }],
     });
 
-    const textBlock = response.content.find((b) => b.type === "text");
-    if (!textBlock || textBlock.type !== "text") return null;
+    // Concatenate ALL text blocks (Claude may return multiple)
+    const textParts = response.content.filter((b) => b.type === "text").map((b) => b.type === "text" ? b.text : "");
+    const fullText = textParts.join("\n").trim();
+    if (!fullText) throw new Error("Claude returned no text content for email generation.");
 
-    let jsonStr = textBlock.text.trim();
+    let jsonStr = fullText;
     const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fenceMatch) jsonStr = fenceMatch[1].trim();
 
-    const emails: GeneratedEmail[] = JSON.parse(jsonStr);
-    if (!Array.isArray(emails) || emails.length < 5) return null;
+    let emails: GeneratedEmail[];
+    try {
+      emails = JSON.parse(jsonStr);
+    } catch (parseErr) {
+      console.error("[email-gen] JSON parse failed. Raw text:", fullText.slice(0, 500));
+      throw new Error("Could not parse Claude's email response as JSON.");
+    }
+    if (!Array.isArray(emails) || emails.length < 5) {
+      throw new Error(`Expected at least 5 emails, got ${Array.isArray(emails) ? emails.length : "non-array"}.`);
+    }
 
     // Create the sequence
     const { data: sequence, error: seqErr } = await admin
@@ -183,8 +194,7 @@ Return ONLY valid JSON (no markdown, no code fences):
       .single();
 
     if (seqErr || !sequence) {
-      console.error("Failed to create sequence:", seqErr);
-      return null;
+      throw new Error(`Failed to create sequence: ${seqErr?.message ?? "no data returned"}`);
     }
 
     // Insert all emails
@@ -203,9 +213,8 @@ Return ONLY valid JSON (no markdown, no code fences):
     const { error: emailErr } = await admin.from("sequence_emails").insert(emailRows);
     if (emailErr) {
       console.error("Failed to insert emails:", emailErr);
-      // Clean up the sequence
       await admin.from("sequences").delete().eq("id", sequence.id);
-      return null;
+      throw new Error(`Failed to insert emails: ${emailErr.message}`);
     }
 
     // Log usage for email generation
@@ -226,8 +235,8 @@ Return ONLY valid JSON (no markdown, no code fences):
 
     return sequence.id;
   } catch (err) {
-    console.error("Email generation failed:", err);
-    return null;
+    console.error("[email-gen] Error:", err);
+    throw err;
   }
 }
 
