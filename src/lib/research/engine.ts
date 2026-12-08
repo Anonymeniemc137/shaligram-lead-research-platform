@@ -355,11 +355,13 @@ export async function runResearch(runId: string): Promise<void> {
     await admin.from("usage_log").insert({
       org_id: run.org_id,
       user_id: run.owner_id,
+      lead_id: run.lead_id,
       research_run_id: runId,
-      event_type: "research",
+      provider: "anthropic",
+      operation: "research",
       input_tokens: usage.input_tokens,
       output_tokens: usage.output_tokens,
-      web_searches: usage.web_searches,
+      units: usage.web_searches,
       cost_usd: usage.cost_usd,
     });
 

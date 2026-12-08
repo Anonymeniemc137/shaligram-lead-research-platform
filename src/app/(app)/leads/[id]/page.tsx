@@ -453,6 +453,7 @@ export default async function LeadDetailPage({
           sequence={emailSequence as Parameters<typeof EmailsTab>[0]["sequence"]}
           emails={sequenceEmails as Parameters<typeof EmailsTab>[0]["emails"]}
           versions={emailVersions as Parameters<typeof EmailsTab>[0]["versions"]}
+          hasCompletedResearch={lead.research_status !== "new" && lead.research_status !== "queued" && lead.research_status !== "researching" && lead.research_status !== "failed"}
         />
       ) : tab === "activity" ? (
         <ActivityTab leadId={id} orgId={ctx.orgId} timezone={ctx.timezone} />

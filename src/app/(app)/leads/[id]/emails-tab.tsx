@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Check, ChevronDown, Clock, Edit3, RefreshCw, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Check, ChevronDown, Clock, Edit3, Loader2, Mail, RefreshCw, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,26 +54,66 @@ export function EmailsTab({
   sequence,
   emails,
   versions,
+  hasCompletedResearch,
 }: {
   leadId: string;
   sequence: Sequence | null;
   emails: Email[];
   versions: Version[];
+  hasCompletedResearch?: boolean;
 }) {
+  const router = useRouter();
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSubject, setEditSubject] = useState("");
   const [editBody, setEditBody] = useState("");
   const [regenerateFeedback, setRegenerateFeedback] = useState<Record<string, string>>({});
   const [showRegenerate, setShowRegenerate] = useState<string | null>(null);
   const [expandedVersions, setExpandedVersions] = useState<Set<string>>(new Set());
+  const [drafting, setDrafting] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+
+  async function handleDraftEmails() {
+    setDrafting(true);
+    setDraftError(null);
+    try {
+      const res = await fetch("/api/emails/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lead_id: leadId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setDraftError(data.error ?? "Failed to generate emails.");
+        return;
+      }
+      router.refresh();
+    } catch {
+      setDraftError("Network error — try again.");
+    } finally {
+      setDrafting(false);
+    }
+  }
 
   if (!sequence || emails.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border bg-card px-6 py-14 text-center">
         <p className="text-sm font-semibold text-foreground">No email sequence yet</p>
         <p className="mt-1 text-sm text-muted-foreground">
-          Emails are generated automatically after research completes.
+          {hasCompletedResearch
+            ? "Research is done but no emails were drafted. You can generate them now."
+            : "Emails are generated automatically after research completes."}
         </p>
+        {hasCompletedResearch && (
+          <div className="mt-4">
+            <Button onClick={handleDraftEmails} disabled={drafting}>
+              {drafting ? <Loader2 className="size-3.5 animate-spin" /> : <Mail className="size-3.5" />}
+              {drafting ? "Generating emails…" : "Draft emails now"}
+            </Button>
+            {draftError && (
+              <p className="mt-2 text-sm text-destructive">{draftError}</p>
+            )}
+          </div>
+        )}
       </div>
     );
   }

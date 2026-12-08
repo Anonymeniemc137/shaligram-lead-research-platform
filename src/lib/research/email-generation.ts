@@ -212,11 +212,13 @@ Return ONLY valid JSON (no markdown, no code fences):
     await admin.from("usage_log").insert({
       org_id: input.orgId,
       user_id: input.ownerId,
+      lead_id: input.leadId,
       research_run_id: input.runId,
-      event_type: "email_generation",
+      provider: "anthropic",
+      operation: "email_generation",
       input_tokens: response.usage?.input_tokens ?? 0,
       output_tokens: response.usage?.output_tokens ?? 0,
-      web_searches: 0,
+      units: 0,
       cost_usd:
         ((response.usage?.input_tokens ?? 0) / 1000) * 0.003 +
         ((response.usage?.output_tokens ?? 0) / 1000) * 0.015,
