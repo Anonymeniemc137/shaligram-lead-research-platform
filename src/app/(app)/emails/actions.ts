@@ -258,28 +258,30 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
     .single();
 
   if (seq?.apollo_sender_account_id && email.step > 1) {
-    // Follow-up: use the same account
+    // Follow-up: use the same account that sent step 1
     emailAccountId = seq.apollo_sender_account_id;
-    const { data: acct } = await supabase
+    const { data: acct } = await admin
       .from("ba_apollo_accounts")
-      .select("sender_email, sending_name")
+      .select("sending_name")
       .eq("apollo_email_account_id", emailAccountId)
       .eq("user_id", ctx.userId)
-      .single();
-    senderEmail = acct?.sender_email ?? "";
-    senderName = acct?.sending_name ?? "";
+      .limit(1);
+    senderName = acct?.[0]?.sending_name ?? "";
   }
 
   if (!emailAccountId) {
-    // First email or no lock: try multi-accounts (reset daily counters if needed, pick least-used under limit)
+    // First email or no lock: pick from BA's multi-accounts (least-used under daily limit)
     const today = new Date().toISOString().split("T")[0];
-    const { data: baAccounts } = await supabase
+    const { data: baAccounts, error: baErr } = await admin
       .from("ba_apollo_accounts")
-      .select("id, apollo_email_account_id, sending_name, sender_email, emails_sent_today, daily_limit, is_active, last_reset_at")
+      .select("id, apollo_email_account_id, sending_name, emails_sent_today, daily_limit, is_active, last_reset_at")
       .eq("user_id", ctx.userId)
       .eq("org_id", lead.org_id)
       .eq("is_active", true)
       .order("emails_sent_today", { ascending: true });
+
+    if (baErr) console.error("[sendEmailNow] ba_apollo_accounts query error:", baErr.message);
+    console.log("[sendEmailNow] Found", baAccounts?.length ?? 0, "active BA Apollo accounts");
 
     if (baAccounts?.length) {
       // Reset counters for accounts that haven't been reset today
@@ -289,23 +291,22 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
           a.emails_sent_today = 0;
         }
       }
-      // Pick the account with fewest sends today that's under the daily limit
       const available = baAccounts.find((a) => a.emails_sent_today < a.daily_limit);
       if (available) {
         emailAccountId = available.apollo_email_account_id;
-        senderEmail = available.sender_email;
         senderName = available.sending_name;
-        // Increment the counter
         await admin.from("ba_apollo_accounts")
           .update({ emails_sent_today: available.emails_sent_today + 1 })
           .eq("id", available.id);
+      } else {
+        return { error: "All Apollo accounts have reached their daily send limit (50/account)." };
       }
     }
   }
 
   // Fallback: legacy single-account from memberships or org_secrets
   if (!emailAccountId) {
-    const { data: membership } = await supabase
+    const { data: membership } = await admin
       .from("memberships")
       .select("apollo_email_account_id")
       .eq("user_id", ctx.userId)
@@ -317,16 +318,24 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
       .eq("org_id", lead.org_id)
       .single();
     emailAccountId = membership?.apollo_email_account_id || secrets?.apollo_email_account_id || null;
-    if (emailAccountId) {
-      // Look up sender email from Apollo
-      const accounts = await listEmailAccounts(lead.org_id);
-      const found = accounts.find((a) => a.id === emailAccountId);
-      senderEmail = found?.email ?? "";
-    }
   }
 
-  if (!emailAccountId || !senderEmail) {
-    return { error: "No Apollo email account available. Add one in My Account or check daily limits." };
+  if (!emailAccountId) {
+    return { error: "No Apollo email account available. Add one in My Account → Apollo sending accounts." };
+  }
+
+  // Look up the actual sender email address from Apollo's API
+  try {
+    const apolloAccounts = await listEmailAccounts(lead.org_id);
+    const matched = apolloAccounts.find((a) => a.id === emailAccountId);
+    if (matched) {
+      senderEmail = matched.email;
+      if (!matched.active) return { error: `Apollo mailbox ${matched.email} is not active. Reconnect it in Apollo.` };
+    } else {
+      return { error: `Apollo email account ID ${emailAccountId} not found in Apollo. Check your account settings.` };
+    }
+  } catch (err) {
+    return { error: `Could not verify Apollo email account: ${err instanceof Error ? err.message : "Unknown error"}` };
   }
 
   try {
