@@ -162,7 +162,7 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     const perfs = await Promise.all(
       allMembers.map(async (m) => {
         const p = m.profiles as unknown as { full_name: string | null; email: string } | null;
-        const { data: baLeads } = await supabase
+        const { data: baLeads } = await db
           .from("leads")
           .select("research_status, opportunity_score")
           .eq("org_id", ctx.orgId)

@@ -61,14 +61,14 @@ export async function syncOrgEngagement(orgId: string): Promise<{ processed: num
 
           const sequenceEmailId = mapping?.sequence_email_id ?? null;
 
-          // Load campaign_id from the sequence
-          const { data: seqData } = await admin
-            .from("sequences")
+          // Load campaign_id from the lead (sequences table has no campaign_id column)
+          const { data: leadData } = await admin
+            .from("leads")
             .select("campaign_id")
-            .eq("id", aseq.sequence_id)
+            .eq("id", aseq.lead_id)
             .single();
 
-          const campaignId = seqData?.campaign_id ?? null;
+          const campaignId = leadData?.campaign_id ?? null;
 
           // Insert "sent" event
           await insertEvent(admin, orgId, aseq.lead_id, sequenceEmailId, campaignId, "sent", `sent_${msg.id}`, false, msg.created_at, {});

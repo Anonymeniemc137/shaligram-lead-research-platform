@@ -117,7 +117,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     baPerf = await Promise.all(
       (baMembersRes.data as { user_id: string; profiles: unknown }[]).map(async (m) => {
         const p = m.profiles as { full_name: string | null; email: string } | null;
-        const { data: baLeads } = await supabase
+        const { data: baLeads } = await db
           .from("leads")
           .select("research_status, opportunity_score")
           .eq("org_id", ctx.orgId)

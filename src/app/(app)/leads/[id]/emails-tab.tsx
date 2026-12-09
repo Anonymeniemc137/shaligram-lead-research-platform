@@ -392,9 +392,11 @@ export function EmailsTab({
           <form action={async (fd: FormData) => {
             setDrafting(true);
             setDraftError(null);
-            const res = await regenerateAllEmails(fd);
-            if (res?.error) setDraftError(typeof res.error === "string" ? res.error : JSON.stringify(res.error));
-            setDrafting(false);
+            try {
+              const res = await regenerateAllEmails(fd);
+              if (res?.error) setDraftError(typeof res.error === "string" ? res.error : JSON.stringify(res.error));
+            } catch { setDraftError("Regeneration failed."); }
+            finally { setDrafting(false); }
           }}>
             <input type="hidden" name="lead_id" value={leadId} />
             <Button type="submit" size="sm" variant="secondary" disabled={drafting}>

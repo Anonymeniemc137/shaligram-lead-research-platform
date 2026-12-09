@@ -33,16 +33,16 @@ export async function pushSequenceToApollo(sequenceId: string): Promise<void> {
   // Load the approved emails in step order
   const { data: emails } = await admin
     .from("sequence_emails")
-    .select("id, step_number, variant, subject, body, status")
+    .select("id, step, variant, subject, body, status")
     .eq("sequence_id", sequenceId)
-    .order("step_number", { ascending: true });
+    .order("step", { ascending: true });
 
   if (!emails?.length) throw new Error("No emails in this sequence.");
 
-  // For step 1, pick the selected variant (or 'a' by default)
-  const selectedVariant = (seq.selected_variant as string) || "a";
+  // For step 1, pick the chosen variant (or 'A' by default — DB stores uppercase)
+  const selectedVariant = (seq.chosen_initial_variant as string) || "A";
   const emailsToSend = emails.filter(
-    (e) => e.step_number > 1 || e.variant === selectedVariant,
+    (e) => e.step > 1 || e.variant === selectedVariant,
   );
 
   // Check all are approved
