@@ -11,6 +11,7 @@ import { MetricCard, DonutChart, FunnelChart, HorizontalBarChart } from "@/compo
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { syncEngagement } from "@/app/(app)/emails/apollo-actions";
+import { syncApolloInBackground } from "@/lib/apollo-sync-background";
 
 export const metadata: Metadata = { title: "Analytics" };
 
@@ -51,6 +52,9 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
   const supabase = await createClient();
   const { createAdminClient } = await import("@/lib/supabase/admin");
   const db = createAdminClient(); // bypass RLS for reliable counts
+
+  // Fire-and-forget: sync Apollo engagement data
+  syncApolloInBackground(ctx.orgId);
 
   // Filters
   const countryFilter = one(sp.country);

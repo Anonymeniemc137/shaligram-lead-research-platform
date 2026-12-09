@@ -12,6 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { formatDateTime } from "@/lib/utils";
 import { processOverdueEmailsInBackground } from "@/lib/scheduled-email-check";
+import { syncApolloInBackground } from "@/lib/apollo-sync-background";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -25,8 +26,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const supabase = await createClient();
   const db = createAdminClient(); // bypass RLS for reliable counts
 
-  // Fire-and-forget: process any overdue scheduled emails
+  // Fire-and-forget background tasks
   processOverdueEmailsInBackground();
+  syncApolloInBackground(ctx.orgId);
 
   // ── Parallel queries ──────────────────────────────────────────────
   const [

@@ -32,9 +32,14 @@ export async function syncOrgEngagement(orgId: string): Promise<{ processed: num
       .eq("org_id", orgId)
       .in("status", ["created", "active"]);
 
+    // Also sync individually sent emails (not via sequences)
+    await syncIndividualEmails(admin, orgId).catch((err) =>
+      console.error("[sync] Individual email sync error:", err),
+    );
+
     if (!activeSeqs?.length) {
-      await finishSyncLog(admin, syncLog?.id, 0, 0);
-      return { processed: 0, failed: 0 };
+      await finishSyncLog(admin, syncLog?.id, processed, failed);
+      return { processed, failed };
     }
 
     for (const aseq of activeSeqs) {
@@ -257,6 +262,75 @@ ${replyText.slice(0, 2000)}`,
     return valid.includes(text as ReplyCategory) ? (text as ReplyCategory) : "unclear";
   } catch {
     return "unclear";
+  }
+}
+
+/**
+ * Sync engagement for emails sent individually (not via Apollo sequences).
+ * Looks for "sent" events with an apollo_event_id and checks their stats.
+ */
+async function syncIndividualEmails(
+  admin: ReturnType<typeof createAdminClient>,
+  orgId: string,
+) {
+  // Find sent events that have an Apollo message ID (individually sent emails)
+  const { data: sentEvents } = await admin
+    .from("engagement_events")
+    .select("id, lead_id, sequence_email_id, campaign_id, apollo_event_id, event_at")
+    .eq("org_id", orgId)
+    .eq("event_type", "sent")
+    .not("apollo_event_id", "is", null)
+    .order("event_at", { ascending: false })
+    .limit(100);
+
+  if (!sentEvents?.length) return;
+
+  for (const sent of sentEvents) {
+    const msgId = sent.apollo_event_id;
+    if (!msgId) continue;
+
+    try {
+      const stats = await getEmailStats(orgId, msgId);
+
+      // If there are opens, the email was delivered
+      if (stats.num_opens > 0 || stats.events.length > 0) {
+        await insertEvent(
+          admin, orgId, sent.lead_id, sent.sequence_email_id, sent.campaign_id,
+          "delivered", `delivered_${msgId}`, false, sent.event_at, {},
+        );
+      }
+
+      // Insert open/click events from stats
+      for (const ev of stats.events) {
+        const eventType = mapApolloEventType(ev.type);
+        if (!eventType) continue;
+        const eventId = `${msgId}_${ev.type}_${ev.created_at}`;
+        await insertEvent(
+          admin, orgId, sent.lead_id, sent.sequence_email_id, sent.campaign_id,
+          eventType, eventId, ev.is_bot ?? false, ev.created_at, {},
+        );
+      }
+
+      // If Apollo shows opens but no explicit open events, insert one from the count
+      if (stats.num_opens > 0 && !stats.events.some((e) => mapApolloEventType(e.type) === "opened")) {
+        await insertEvent(
+          admin, orgId, sent.lead_id, sent.sequence_email_id, sent.campaign_id,
+          "opened", `opened_${msgId}`, false, sent.event_at, { count: stats.num_opens },
+        );
+      }
+
+      // Handle replies
+      if (stats.contact_reply) {
+        const replyEventId = `reply_${msgId}`;
+        await insertEvent(
+          admin, orgId, sent.lead_id, sent.sequence_email_id, sent.campaign_id,
+          "replied", replyEventId, false, new Date().toISOString(), { reply_text: stats.contact_reply },
+        );
+      }
+    } catch (err) {
+      // getEmailStats may fail for individual messages — non-critical
+      console.error(`[sync] Individual email stats failed for ${msgId}:`, err instanceof Error ? err.message : err);
+    }
   }
 }
 

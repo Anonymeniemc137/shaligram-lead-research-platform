@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { syncOrgEngagement } from "@/lib/apollo/sync-engagement";
 
 /** Push an approved sequence to Apollo for sending. */
 export async function pushToApollo(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
@@ -39,29 +40,21 @@ export async function pushToApollo(formData: FormData): Promise<{ ok?: boolean; 
   return { ok: true };
 }
 
-/** Trigger a manual engagement sync from Apollo. */
+/** Trigger a manual engagement sync from Apollo. Calls the sync function directly. */
 export async function syncEngagement(): Promise<{ ok?: boolean; error?: string }> {
   const ctx = await getSessionContext();
 
-  const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || process.env.VERCEL_URL
-    ? `https://${process.env.VERCEL_URL}`
-    : "http://localhost:3000";
-
   try {
-    await fetch(`${baseUrl}/api/apollo/sync`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${process.env.SUPABASE_SECRET_KEY}`,
-      },
-      body: JSON.stringify({ org_id: ctx.orgId }),
-    });
+    const result = await syncOrgEngagement(ctx.orgId);
+    console.log("[syncEngagement] Done:", result);
   } catch (err) {
+    console.error("[syncEngagement] Error:", err);
     return { error: err instanceof Error ? err.message : "Failed to sync." };
   }
 
   revalidatePath("/analytics");
   revalidatePath("/leads");
+  revalidatePath("/dashboard");
   return { ok: true };
 }
 
