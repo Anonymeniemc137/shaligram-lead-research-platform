@@ -12,6 +12,7 @@ import {
   rejectEmail,
   updateEmailContent,
   regenerateEmail,
+  regenerateAllEmails,
   approveSequence,
   selectVersion,
   scheduleEmail,
@@ -387,6 +388,20 @@ export function EmailsTab({
               </Button>
             </form>
           )}
+          {/* Regenerate all emails */}
+          <form action={async (fd: FormData) => {
+            setDrafting(true);
+            setDraftError(null);
+            const res = await regenerateAllEmails(fd);
+            if (res?.error) setDraftError(typeof res.error === "string" ? res.error : JSON.stringify(res.error));
+            setDrafting(false);
+          }}>
+            <input type="hidden" name="lead_id" value={leadId} />
+            <Button type="submit" size="sm" variant="secondary" disabled={drafting}>
+              {drafting ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+              Regenerate all
+            </Button>
+          </form>
         </div>
       </div>
 

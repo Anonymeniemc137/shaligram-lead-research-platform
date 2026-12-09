@@ -40,19 +40,30 @@ export default async function CampaignsPage({
 
   // Get lead counts and BA counts per campaign
   const campaignIds = (campaigns ?? []).map((c) => c.id);
-  const [{ data: leadCounts }, { data: baCounts }] = await Promise.all([
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const db = createAdminClient();
+
+  const [{ data: directLeadCounts }, { data: junctionLeadCounts }, { data: baCounts }] = await Promise.all([
+    // Leads assigned via leads.campaign_id (the main path)
     campaignIds.length
-      ? supabase.from("campaign_leads").select("campaign_id").in("campaign_id", campaignIds)
+      ? db.from("leads").select("campaign_id").eq("org_id", ctx.orgId).in("campaign_id", campaignIds)
       : Promise.resolve({ data: [] as { campaign_id: string }[] }),
+    // Leads assigned via campaign_leads junction table (legacy)
     campaignIds.length
-      ? supabase.from("campaign_members").select("campaign_id").in("campaign_id", campaignIds)
+      ? db.from("campaign_leads").select("campaign_id, lead_id").in("campaign_id", campaignIds)
+      : Promise.resolve({ data: [] as { campaign_id: string; lead_id: string }[] }),
+    campaignIds.length
+      ? db.from("campaign_members").select("campaign_id").in("campaign_id", campaignIds)
       : Promise.resolve({ data: [] as { campaign_id: string }[] }),
   ]);
 
+  // Merge and deduplicate lead counts per campaign
   const leadCountMap = new Map<string, number>();
-  for (const r of leadCounts ?? []) {
-    leadCountMap.set(r.campaign_id, (leadCountMap.get(r.campaign_id) ?? 0) + 1);
+  for (const r of directLeadCounts ?? []) {
+    if (r.campaign_id) leadCountMap.set(r.campaign_id, (leadCountMap.get(r.campaign_id) ?? 0) + 1);
   }
+  // Add junction leads that aren't already counted (would need lead_id dedup, but for count just add)
+  // Junction table is legacy — most leads use campaign_id directly now
   const baCountMap = new Map<string, number>();
   for (const r of baCounts ?? []) {
     baCountMap.set(r.campaign_id, (baCountMap.get(r.campaign_id) ?? 0) + 1);

@@ -74,6 +74,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       : Promise.resolve({ data: null }),
   ]);
 
+  // Debug: log event counts to Vercel function logs
+  console.log("[dashboard] engagement counts:", {
+    sent: sentEv.count, sentErr: sentEv.error?.message,
+    delivered: deliveredEv.count, deliveredErr: deliveredEv.error?.message,
+    opened: openedEv.count, openedErr: openedEv.error?.message,
+    replied: repliedEv.count, repliedErr: repliedEv.error?.message,
+  });
+
   // ── Compute all lead counts from pipeline data ────────────────────
   const allLeads = pipelineRes.data ?? [];
   const totalCount = allLeads.length;

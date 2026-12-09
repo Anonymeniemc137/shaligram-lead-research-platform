@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { regenerateSingleEmail } from "@/lib/research/email-generation";
+import { regenerateSingleEmail, generateEmailSequence } from "@/lib/research/email-generation";
 import { sendSingleEmail, createOrFindContact, listEmailAccounts } from "@/lib/apollo/client";
 
 /** Approve a single email. */
@@ -85,6 +85,69 @@ export async function regenerateEmail(formData: FormData): Promise<void> {
 
   if (leadId) revalidatePath(`/leads/${leadId}`);
   revalidatePath("/emails");
+}
+
+/** Regenerate ALL emails for a lead — deletes existing sequence and creates a new one using campaign/admin prompt. */
+export async function regenerateAllEmails(formData: FormData): Promise<{ ok?: boolean; error?: string }> {
+  const ctx = await getSessionContext();
+  const admin = createAdminClient();
+  const leadId = formData.get("lead_id") as string;
+  if (!leadId) return { error: "Missing lead_id." };
+
+  // Find existing sequence and delete it
+  const { data: existingSeqs } = await admin
+    .from("sequences")
+    .select("id")
+    .eq("lead_id", leadId)
+    .eq("org_id", ctx.orgId);
+
+  for (const seq of existingSeqs ?? []) {
+    await admin.from("sequence_emails").delete().eq("sequence_id", seq.id);
+    await admin.from("sequences").delete().eq("id", seq.id);
+  }
+
+  // Find the latest completed research run
+  const { data: runs } = await admin
+    .from("research_runs")
+    .select("id, org_id, owner_id")
+    .eq("lead_id", leadId)
+    .eq("status", "completed")
+    .order("queued_at", { ascending: false })
+    .limit(1);
+
+  const run = runs?.[0];
+  if (!run) return { error: "No completed research run. Run research first." };
+
+  // Load sender profile
+  const { data: baAccounts } = await admin
+    .from("ba_apollo_accounts")
+    .select("sending_name")
+    .eq("user_id", ctx.userId)
+    .eq("org_id", ctx.orgId)
+    .eq("is_active", true)
+    .limit(1);
+
+  const senderName = baAccounts?.[0]?.sending_name ?? ctx.fullName ?? ctx.email?.split("@")[0] ?? undefined;
+
+  try {
+    const seqId = await generateEmailSequence({
+      runId: run.id,
+      orgId: ctx.orgId,
+      leadId,
+      ownerId: run.owner_id,
+      senderName,
+    });
+
+    if (seqId) {
+      await admin.from("leads").update({ research_status: "drafted" }).eq("id", leadId);
+    }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Email regeneration failed." };
+  }
+
+  revalidatePath(`/leads/${leadId}`);
+  revalidatePath("/emails");
+  return { ok: true };
 }
 
 /** Approve all emails in a sequence. */
@@ -289,7 +352,7 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
 
     await admin.from("sequence_emails").update({ status: "sent", scheduled_at: new Date().toISOString() }).eq("id", emailId);
     await admin.from("leads").update({ research_status: "sending" }).eq("id", leadId);
-    await admin.from("engagement_events").insert({
+    const { error: evtErr } = await admin.from("engagement_events").insert({
       org_id: lead.org_id,
       lead_id: leadId,
       sequence_email_id: emailId,
@@ -297,6 +360,7 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
       apollo_event_id: result.emailer_message_id,
       event_at: new Date().toISOString(),
     });
+    if (evtErr) console.error("[sendEmailNow] engagement_events insert failed:", evtErr.message, evtErr.code);
 
     revalidatePath(`/leads/${leadId}`);
     revalidatePath("/sequences");
