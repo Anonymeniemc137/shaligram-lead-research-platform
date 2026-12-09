@@ -163,7 +163,7 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
 
   const { data: email } = await supabase
     .from("sequence_emails")
-    .select("id, subject, body, status, sequence_id, org_id")
+    .select("id, step, subject, body, status, sequence_id, org_id")
     .eq("id", emailId)
     .single();
   if (!email) return { error: "Email not found." };
@@ -178,28 +178,95 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
     .single();
   if (!lead) return { error: "Lead not found." };
 
-  // Per-BA account first, then org default
-  const { data: membership } = await supabase
-    .from("memberships")
-    .select("apollo_email_account_id")
-    .eq("user_id", ctx.userId)
-    .eq("org_id", lead.org_id)
+  // Pick the right Apollo account:
+  // - Follow-ups (step > 1): MUST use the same account that sent step 1
+  // - First email (step 1): pick from BA's multi-accounts (least used that day, under daily limit)
+  // - Fallback: legacy single-account from memberships or org_secrets
+
+  let emailAccountId: string | null = null;
+  let senderEmail = "";
+  let senderName = "";
+
+  // Check if sequence already has a sender locked in (for follow-ups)
+  const { data: seq } = await admin
+    .from("sequences")
+    .select("apollo_sender_account_id")
+    .eq("id", email.sequence_id)
     .single();
-  const { data: secrets } = await admin
-    .from("org_secrets")
-    .select("apollo_email_account_id")
-    .eq("org_id", lead.org_id)
-    .single();
-  const emailAccountId = membership?.apollo_email_account_id || secrets?.apollo_email_account_id;
-  if (!emailAccountId) return { error: "No Apollo email account configured. Go to Settings → Integrations." };
+
+  if (seq?.apollo_sender_account_id && email.step > 1) {
+    // Follow-up: use the same account
+    emailAccountId = seq.apollo_sender_account_id;
+    const { data: acct } = await supabase
+      .from("ba_apollo_accounts")
+      .select("sender_email, sending_name")
+      .eq("apollo_email_account_id", emailAccountId)
+      .eq("user_id", ctx.userId)
+      .single();
+    senderEmail = acct?.sender_email ?? "";
+    senderName = acct?.sending_name ?? "";
+  }
+
+  if (!emailAccountId) {
+    // First email or no lock: try multi-accounts (reset daily counters if needed, pick least-used under limit)
+    const today = new Date().toISOString().split("T")[0];
+    const { data: baAccounts } = await supabase
+      .from("ba_apollo_accounts")
+      .select("id, apollo_email_account_id, sending_name, sender_email, emails_sent_today, daily_limit, is_active, last_reset_at")
+      .eq("user_id", ctx.userId)
+      .eq("org_id", lead.org_id)
+      .eq("is_active", true)
+      .order("emails_sent_today", { ascending: true });
+
+    if (baAccounts?.length) {
+      // Reset counters for accounts that haven't been reset today
+      for (const a of baAccounts) {
+        if (a.last_reset_at !== today) {
+          await admin.from("ba_apollo_accounts").update({ emails_sent_today: 0, last_reset_at: today }).eq("id", a.id);
+          a.emails_sent_today = 0;
+        }
+      }
+      // Pick the account with fewest sends today that's under the daily limit
+      const available = baAccounts.find((a) => a.emails_sent_today < a.daily_limit);
+      if (available) {
+        emailAccountId = available.apollo_email_account_id;
+        senderEmail = available.sender_email;
+        senderName = available.sending_name;
+        // Increment the counter
+        await admin.from("ba_apollo_accounts")
+          .update({ emails_sent_today: available.emails_sent_today + 1 })
+          .eq("id", available.id);
+      }
+    }
+  }
+
+  // Fallback: legacy single-account from memberships or org_secrets
+  if (!emailAccountId) {
+    const { data: membership } = await supabase
+      .from("memberships")
+      .select("apollo_email_account_id")
+      .eq("user_id", ctx.userId)
+      .eq("org_id", lead.org_id)
+      .single();
+    const { data: secrets } = await admin
+      .from("org_secrets")
+      .select("apollo_email_account_id")
+      .eq("org_id", lead.org_id)
+      .single();
+    emailAccountId = membership?.apollo_email_account_id || secrets?.apollo_email_account_id || null;
+    if (emailAccountId) {
+      // Look up sender email from Apollo
+      const accounts = await listEmailAccounts(lead.org_id);
+      const found = accounts.find((a) => a.id === emailAccountId);
+      senderEmail = found?.email ?? "";
+    }
+  }
+
+  if (!emailAccountId || !senderEmail) {
+    return { error: "No Apollo email account available. Add one in My Account or check daily limits." };
+  }
 
   try {
-    // Look up the sender email address from Apollo
-    const accounts = await listEmailAccounts(lead.org_id);
-    const senderAccount = accounts.find((a) => a.id === emailAccountId);
-    if (!senderAccount) return { error: `Apollo email account ${emailAccountId} not found. Check Settings → Integrations.` };
-    if (!senderAccount.active) return { error: `Apollo mailbox ${senderAccount.email} is not active. Reconnect it in Apollo.` };
-
     // Ensure a fresh Apollo contact
     const contact = await createOrFindContact(lead.org_id, {
       email: lead.email,
@@ -213,17 +280,28 @@ export async function sendEmailNow(formData: FormData): Promise<{ ok?: boolean; 
     const contactId = contact.apollo_contact_id;
     await admin.from("leads").update({ apollo_contact_id: contactId }).eq("id", leadId);
 
-    const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, senderAccount.email, email.subject, email.body);
+    const result = await sendSingleEmail(lead.org_id, contactId, emailAccountId, senderEmail, email.subject, email.body);
+
+    // Lock the sender account on the sequence for follow-up consistency
+    if (email.step === 1 || !seq?.apollo_sender_account_id) {
+      await admin.from("sequences").update({ apollo_sender_account_id: emailAccountId }).eq("id", email.sequence_id);
+    }
 
     await admin.from("sequence_emails").update({ status: "sent", scheduled_at: new Date().toISOString() }).eq("id", emailId);
     await admin.from("leads").update({ research_status: "sending" }).eq("id", leadId);
     await admin.from("engagement_events").insert({
-      org_id: lead.org_id, lead_id: leadId, event_type: "sent", apollo_message_id: result.emailer_message_id,
+      org_id: lead.org_id,
+      lead_id: leadId,
+      sequence_email_id: emailId,
+      event_type: "sent",
+      apollo_event_id: result.emailer_message_id,
+      event_at: new Date().toISOString(),
     });
 
     revalidatePath(`/leads/${leadId}`);
     revalidatePath("/sequences");
     revalidatePath("/analytics");
+    revalidatePath("/dashboard");
     return { ok: true };
   } catch (err) {
     return { error: err instanceof Error ? err.message : "Failed to send via Apollo." };

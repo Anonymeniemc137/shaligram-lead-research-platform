@@ -118,3 +118,57 @@ export async function removeBA(formData: FormData): Promise<void> {
   await supabase.from("campaign_members").delete().eq("campaign_id", campaignId).eq("user_id", userId);
   revalidatePath(`/campaigns/${campaignId}`);
 }
+
+/** Save or update a campaign email prompt. campaign_id=null means master/default prompt. */
+export async function saveCampaignPrompt(formData: FormData): Promise<void> {
+  const ctx = await getSessionContext();
+  const supabase = await createClient();
+  const campaignId = (formData.get("campaign_id") as string) || null;
+  const promptName = (formData.get("prompt_name") as string) || "default";
+  const promptText = (formData.get("prompt_text") as string)?.trim();
+  if (!promptText) {
+    const redir = campaignId ? `/campaigns/${campaignId}?tab=prompts&error=Prompt+text+is+required` : "/settings/prompts?error=Prompt+text+is+required";
+    redirect(redir);
+    return;
+  }
+
+  const { data: existing } = await supabase
+    .from("campaign_email_prompts")
+    .select("id")
+    .eq("org_id", ctx.orgId)
+    .is("campaign_id", campaignId ?? null as unknown as string)
+    .eq("prompt_name", promptName)
+    .limit(1);
+
+  if (campaignId) {
+    // Use eq for non-null campaign_id
+    const { data: existing2 } = await supabase
+      .from("campaign_email_prompts")
+      .select("id")
+      .eq("org_id", ctx.orgId)
+      .eq("campaign_id", campaignId)
+      .eq("prompt_name", promptName)
+      .limit(1);
+
+    if (existing2?.length) {
+      await supabase.from("campaign_email_prompts").update({ prompt_text: promptText, updated_by: ctx.userId }).eq("id", existing2[0].id);
+    } else {
+      await supabase.from("campaign_email_prompts").insert({
+        org_id: ctx.orgId, campaign_id: campaignId, prompt_name: promptName, prompt_text: promptText, created_by: ctx.userId,
+      });
+    }
+    revalidatePath(`/campaigns/${campaignId}`);
+    redirect(`/campaigns/${campaignId}?tab=prompts&saved=Prompt+saved.`);
+  } else {
+    // Master prompt (campaign_id IS NULL)
+    if (existing?.length) {
+      await supabase.from("campaign_email_prompts").update({ prompt_text: promptText, updated_by: ctx.userId }).eq("id", existing[0].id);
+    } else {
+      await supabase.from("campaign_email_prompts").insert({
+        org_id: ctx.orgId, campaign_id: null, prompt_name: promptName, prompt_text: promptText, created_by: ctx.userId,
+      });
+    }
+    revalidatePath("/settings/prompts");
+    redirect("/settings/prompts?saved=Master+prompt+saved.");
+  }
+}

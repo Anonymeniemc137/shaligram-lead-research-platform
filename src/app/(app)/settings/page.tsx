@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { FileText } from "lucide-react";
 import { Flash } from "@/components/flash";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -29,6 +31,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         title="Organisation settings"
         description="Claude uses this profile when it researches prospects, matches case studies and writes emails."
       />
+      <div className="mb-4">
+        <Button asChild variant="secondary" size="sm">
+          <Link href="/settings/prompts"><FileText className="size-3.5" /> Email prompts</Link>
+        </Button>
+      </div>
       <Flash saved={sp.saved} error={sp.error} />
 
       <form action={saveOrganisation} className="space-y-5">

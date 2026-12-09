@@ -56,6 +56,28 @@ export async function generateEmailSequence(input: EmailGenerationInput): Promis
 
   if (!secrets?.anthropic_api_key_enc) throw new Error("No Anthropic API key configured. Go to Settings → Integrations.");
 
+  // Load campaign-specific prompt, fall back to master prompt, fall back to built-in
+  let customPromptInstructions: string | null = null;
+  if (lead.campaign_id) {
+    const { data: cp } = await admin
+      .from("campaign_email_prompts")
+      .select("prompt_text")
+      .eq("campaign_id", lead.campaign_id)
+      .eq("prompt_name", "default")
+      .limit(1);
+    if (cp?.[0]?.prompt_text) customPromptInstructions = cp[0].prompt_text;
+  }
+  if (!customPromptInstructions) {
+    const { data: mp } = await admin
+      .from("campaign_email_prompts")
+      .select("prompt_text")
+      .eq("org_id", input.orgId)
+      .is("campaign_id", null)
+      .eq("prompt_name", "default")
+      .limit(1);
+    if (mp?.[0]?.prompt_text) customPromptInstructions = mp[0].prompt_text;
+  }
+
   const apiKey = decryptSecret(secrets.anthropic_api_key_enc);
   const model = (org.claude_model as string) || "claude-sonnet-4-5";
 
@@ -103,7 +125,7 @@ ${signalList || "No signals found."}
 ## Relevant Case Studies
 ${caseStudyList || "No case studies matched."}
 
-## Instructions
+${customPromptInstructions ? `## Custom Instructions\n${customPromptInstructions}\n\n## Additional Instructions (always apply)` : "## Instructions"}
 
 Generate a 5-email cold outreach sequence. Return exactly 6 email objects (2 versions of email 1 + 4 follow-ups).
 

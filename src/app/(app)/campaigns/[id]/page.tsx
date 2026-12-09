@@ -6,20 +6,21 @@ import { Flash } from "@/components/flash";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/form-controls";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
 import { formatDateTime } from "@/lib/utils";
 import { cn } from "@/lib/utils";
-import { updateCampaign } from "../actions";
+import { updateCampaign, saveCampaignPrompt } from "../actions";
 
 export const metadata: Metadata = { title: "Campaign" };
 
 const TABS = [
   { key: "leads", label: "Leads" },
   { key: "bas", label: "Assigned BAs" },
+  { key: "prompts", label: "Email prompts" },
   { key: "settings", label: "Settings" },
 ] as const;
 
@@ -54,20 +55,27 @@ export default async function CampaignDetailPage({
   if (!campaign) notFound();
 
   // Load leads assigned to this campaign (via leads.campaign_id)
-  const { data: directLeads, error: directErr } = await supabase
+  // Use admin client to bypass RLS — org admin should see all leads in their org
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const adminDb = createAdminClient();
+
+  const { data: directLeads, error: directErr } = await adminDb
     .from("leads")
     .select("id, first_name, last_name, email, company_name, research_status, opportunity_score, created_at")
     .eq("org_id", ctx.orgId)
     .eq("campaign_id", id)
     .order("created_at", { ascending: false });
   if (directErr) console.error("[campaign] directLeads error:", directErr.message);
+  console.log("[campaign]", id, "directLeads count:", directLeads?.length ?? 0);
 
   // Also load leads from the campaign_leads junction table (legacy/manual adds)
-  const { data: junctionLeads } = await supabase
+  const { data: junctionLeads, error: junctionErr } = await adminDb
     .from("campaign_leads")
     .select("id, status, added_at, lead:leads(id, first_name, last_name, email, company_name, research_status, opportunity_score)")
     .eq("campaign_id", id)
     .order("added_at", { ascending: false });
+  if (junctionErr) console.error("[campaign] junctionLeads error:", junctionErr.message);
+  console.log("[campaign]", id, "junctionLeads count:", junctionLeads?.length ?? 0);
 
   // Merge: direct leads + junction leads (deduplicated)
   const directLeadIds = new Set((directLeads ?? []).map((l) => l.id));
@@ -98,6 +106,23 @@ export default async function CampaignDetailPage({
     .from("campaign_members")
     .select("user_id, profile:profiles!campaign_members_user_id_fkey(full_name, email)")
     .eq("campaign_id", id);
+
+  // Load campaign email prompt
+  const { data: campaignPrompt } = await supabase
+    .from("campaign_email_prompts")
+    .select("id, prompt_text, updated_at")
+    .eq("campaign_id", id)
+    .eq("prompt_name", "default")
+    .limit(1);
+
+  // Load master prompt for reference
+  const { data: masterPrompt } = await adminDb
+    .from("campaign_email_prompts")
+    .select("id, prompt_text")
+    .eq("org_id", ctx.orgId)
+    .is("campaign_id", null)
+    .eq("prompt_name", "default")
+    .limit(1);
 
   // Load all org members for the assign dropdown
   const { data: orgMembers } = isAdmin(ctx)
@@ -261,7 +286,52 @@ export default async function CampaignDetailPage({
             </Card>
           )}
         </div>
-      ) : (
+      ) : tab === "prompts" ? (
+        <div className="space-y-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Email prompt for this campaign</CardTitle>
+              <CardDescription>
+                Customize the email generation prompt for this campaign. When leads in this campaign get emails drafted,
+                this prompt is used instead of the master prompt. Leave blank to use the master prompt.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form action={saveCampaignPrompt} className="space-y-3">
+                <input type="hidden" name="campaign_id" value={id} />
+                <input type="hidden" name="prompt_name" value="default" />
+                <textarea
+                  name="prompt_text"
+                  rows={12}
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary"
+                  defaultValue={campaignPrompt?.[0]?.prompt_text ?? ""}
+                  placeholder="Enter custom email generation instructions for this campaign…"
+                />
+                <div className="flex items-center gap-3">
+                  <Button type="submit" size="sm">Save prompt</Button>
+                  {campaignPrompt?.[0] && (
+                    <span className="text-xs text-muted-foreground">
+                      Last updated: {new Date(campaignPrompt[0].updated_at).toLocaleString()}
+                    </span>
+                  )}
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+
+          {masterPrompt?.[0] && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Master prompt (reference)</CardTitle>
+                <CardDescription>This is the org-wide default prompt. Admin can edit it in Settings → Email prompts.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <pre className="max-h-64 overflow-auto rounded-md bg-muted p-3 text-xs text-muted-foreground whitespace-pre-wrap">{masterPrompt[0].prompt_text}</pre>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      ) : tab === "settings" ? (
         <Card>
           <CardHeader><CardTitle>Campaign settings</CardTitle></CardHeader>
           <CardContent>
@@ -305,7 +375,7 @@ export default async function CampaignDetailPage({
             </form>
           </CardContent>
         </Card>
-      )}
+      ) : null}
     </>
   );
 }
