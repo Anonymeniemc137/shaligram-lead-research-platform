@@ -179,23 +179,35 @@ Return ONLY valid JSON (no markdown, no code fences):
     const client = new Anthropic({ apiKey });
     const response = await client.messages.create({
       model,
-      max_tokens: 4096,
-      messages: [{ role: "user", content: prompt }],
+      max_tokens: 8192,
+      messages: [
+        { role: "user", content: prompt },
+        { role: "assistant", content: "[" }, // Force JSON array start — no preamble
+      ],
     });
+
+    console.log("[email-gen] Claude response: stop_reason =", response.stop_reason, "blocks =", response.content.length);
 
     // Concatenate ALL text blocks (Claude may return multiple)
     const textParts = response.content.filter((b) => b.type === "text").map((b) => b.type === "text" ? b.text : "");
-    const fullText = textParts.join("\n").trim();
-    if (!fullText) throw new Error("Claude returned no text content for email generation.");
+    const rawText = textParts.join("").trim();
+    if (!rawText) throw new Error("Claude returned no text content for email generation.");
 
-    // Extract JSON from Claude's response — it may wrap it in markdown fences or extra text
+    // We prefilled with "[", so prepend it to get the full JSON array
+    let fullText = "[" + rawText;
+
+    // Strip any trailing text after the JSON array
+    const lastBracket = fullText.lastIndexOf("]");
+    if (lastBracket > 0) {
+      fullText = fullText.slice(0, lastBracket + 1);
+    }
+
+    // Strip markdown code fences if Claude still wrapped it
     let jsonStr = fullText;
-
-    // Strip markdown code fences
     const fenceMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
     if (fenceMatch) jsonStr = fenceMatch[1].trim();
 
-    // If still not starting with [, find the first [ and last ]
+    // Ensure starts with [
     if (!jsonStr.startsWith("[")) {
       const start = jsonStr.indexOf("[");
       const end = jsonStr.lastIndexOf("]");
@@ -207,11 +219,10 @@ Return ONLY valid JSON (no markdown, no code fences):
     let emails: GeneratedEmail[];
     try {
       emails = JSON.parse(jsonStr);
-    } catch (parseErr) {
-      // Try to repair truncated JSON — add missing closing brackets
+    } catch {
+      // Try to repair truncated JSON (stop_reason = max_tokens)
       let repaired = jsonStr;
       if (!repaired.endsWith("]")) {
-        // Find last complete object by looking for the last }
         const lastBrace = repaired.lastIndexOf("}");
         if (lastBrace > 0) {
           repaired = repaired.slice(0, lastBrace + 1) + "]";
@@ -220,8 +231,8 @@ Return ONLY valid JSON (no markdown, no code fences):
       try {
         emails = JSON.parse(repaired);
       } catch {
-        console.error("[email-gen] JSON parse failed. Raw (first 800 chars):", fullText.slice(0, 800));
-        throw new Error("Could not parse Claude's email response as JSON.");
+        console.error("[email-gen] JSON parse failed. stop_reason:", response.stop_reason, "Raw (first 1000 chars):", fullText.slice(0, 1000));
+        throw new Error("Could not parse Claude's email response as JSON. The response may have been truncated (stop_reason: " + response.stop_reason + ").");
       }
     }
     if (!Array.isArray(emails) || emails.length < 5) {
