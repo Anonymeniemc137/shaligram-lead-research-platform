@@ -42,11 +42,9 @@ export async function addApolloAccount(formData: FormData) {
   const supabase = await createClient();
   const apolloId = String(formData.get("apollo_id") ?? "").trim();
   const sendingName = String(formData.get("sending_name") ?? "").trim();
-  const senderEmail = String(formData.get("sender_email") ?? "").trim();
 
   if (!apolloId) redirect("/account?error=Apollo+email+account+ID+is+required.");
   if (!sendingName) redirect("/account?error=Sending+name+is+required.");
-  if (!senderEmail) redirect("/account?error=Sender+email+is+required.");
 
   // Check limit: max 10 accounts per BA
   const { count } = await supabase
@@ -64,7 +62,6 @@ export async function addApolloAccount(formData: FormData) {
       user_id: ctx.userId,
       apollo_email_account_id: apolloId,
       sending_name: sendingName,
-      sender_email: senderEmail,
     });
 
   if (error) {

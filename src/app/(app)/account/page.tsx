@@ -9,7 +9,7 @@ import { Field, Input } from "@/components/ui/form-controls";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { getSessionContext } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
-import { addApolloAccount, removeApolloAccount, saveMyName, toggleApolloAccount } from "./actions";
+import { addApolloAccount, removeApolloAccount, toggleApolloAccount } from "./actions";
 
 export const metadata: Metadata = { title: "My account" };
 
@@ -40,14 +40,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
         {/* Profile */}
         <Card>
           <CardHeader><CardTitle>Profile</CardTitle></CardHeader>
-          <CardContent className="space-y-4">
-            <form action={saveMyName} className="flex items-end gap-3">
-              <Field label="Full name" htmlFor="full_name">
-                <Input id="full_name" name="full_name" defaultValue={ctx.fullName ?? ""} placeholder="Your full name" />
-              </Field>
-              <Button type="submit" variant="secondary" size="sm">Save</Button>
-            </form>
+          <CardContent>
             <div className="space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">Name</span>
+                <span className="font-medium">{ctx.fullName ?? "—"}</span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-muted-foreground">Email</span>
                 <span className="font-medium">{ctx.email}</span>
@@ -80,7 +78,6 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                 <THead>
                   <TR>
                     <TH>Sending name</TH>
-                    <TH>Email</TH>
                     <TH>Apollo ID</TH>
                     <TH className="text-right">Sent today</TH>
                     <TH>Status</TH>
@@ -91,8 +88,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                   {accounts.map((a) => (
                     <TR key={a.id}>
                       <TD className="font-medium">{a.sending_name}</TD>
-                      <TD className="text-muted-foreground">{a.sender_email}</TD>
-                      <TD className="font-mono text-xs text-muted-foreground">{a.apollo_email_account_id.slice(0, 12)}…</TD>
+                      <TD className="font-mono text-xs text-muted-foreground">{a.apollo_email_account_id}</TD>
                       <TD className="tabular text-right">{a.emails_sent_today}/{a.daily_limit}</TD>
                       <TD>
                         <form action={toggleApolloAccount}>
@@ -124,15 +120,12 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
                 <p className="mb-3 flex items-center gap-2 text-sm font-medium text-foreground">
                   <Plus className="size-4" /> Add Apollo account
                 </p>
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <Field label="Sending name" htmlFor="sending_name">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Sending name" htmlFor="sending_name" hint="Name that appears in the email signature">
                     <Input id="sending_name" name="sending_name" placeholder="Mihir Dave" required />
                   </Field>
-                  <Field label="Sender email" htmlFor="sender_email">
-                    <Input id="sender_email" name="sender_email" type="email" placeholder="mihir@shaligram.io" required />
-                  </Field>
-                  <Field label="Apollo email account ID" htmlFor="apollo_id">
-                    <Input id="apollo_id" name="apollo_id" placeholder="6633baaece5fbd…" required />
+                  <Field label="Apollo email account ID" htmlFor="apollo_id" hint="Find this in Apollo → Settings → Email Accounts">
+                    <Input id="apollo_id" name="apollo_id" placeholder="6633baaece5fbd01c791d7ca" required />
                   </Field>
                 </div>
                 <Button type="submit" size="sm" className="mt-3">

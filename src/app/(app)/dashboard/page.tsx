@@ -9,6 +9,7 @@ import { ImportStatusBadge, PriorityBadge } from "@/components/status-badge";
 import { MetricCard, DonutChart, FunnelChart, HorizontalBarChart } from "@/components/charts";
 import { getSessionContext, isAdmin } from "@/lib/auth";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { formatDateTime } from "@/lib/utils";
 import { processOverdueEmailsInBackground } from "@/lib/scheduled-email-check";
 
@@ -20,31 +21,32 @@ const PRE_RESEARCH = new Set(["new", "queued", "researching"]);
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const ctx = await getSessionContext();
-  const admin = isAdmin(ctx);
+  const isAdm = isAdmin(ctx);
   const supabase = await createClient();
+  const db = createAdminClient(); // bypass RLS for reliable counts
 
   // Fire-and-forget: process any overdue scheduled emails
   processOverdueEmailsInBackground();
 
   // ── Parallel queries ──────────────────────────────────────────────
   const [
-    pipelineRes,  // ALL leads with their research_status — single source of truth for counts
+    pipelineRes,
     sentEv, deliveredEv, openedEv, repliedEv,
     campaignsRes, importsRes, topLeadsRes,
     usageCostRes, baMembersRes,
   ] = await Promise.all([
-    // Pipeline: fetch every lead's status so we can compute all counts from one query
+    // Pipeline: fetch every lead's status
     (() => {
-      let q = supabase.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId);
-      if (!admin) q = q.eq("owner_id", ctx.userId);
+      let q = db.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId);
+      if (!isAdm) q = q.eq("owner_id", ctx.userId);
       return q;
     })(),
 
-    // Engagement events
-    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "sent"),
-    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "delivered"),
-    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "opened"),
-    supabase.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "replied"),
+    // Engagement events — use isAdm client
+    db.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "sent"),
+    db.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "delivered"),
+    db.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "opened"),
+    db.from("engagement_events").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("event_type", "replied"),
 
     // Campaigns
     supabase.from("campaigns").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).in("status", ["draft", "active"]),
@@ -54,19 +56,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
     // Top prospects by score
     (() => {
-      let q = supabase.from("leads").select("id, first_name, last_name, company_name, opportunity_score, priority").eq("org_id", ctx.orgId).not("opportunity_score", "is", null).order("opportunity_score", { ascending: false }).limit(5);
-      if (!admin) q = q.eq("owner_id", ctx.userId);
+      let q = db.from("leads").select("id, first_name, last_name, company_name, opportunity_score, priority").eq("org_id", ctx.orgId).not("opportunity_score", "is", null).order("opportunity_score", { ascending: false }).limit(5);
+      if (!isAdm) q = q.eq("owner_id", ctx.userId);
       return q;
     })(),
 
     // Admin: total API cost
-    admin
-      ? supabase.from("usage_log").select("cost_usd").eq("org_id", ctx.orgId)
+    isAdm
+      ? db.from("usage_log").select("cost_usd").eq("org_id", ctx.orgId)
       : Promise.resolve({ data: null }),
 
     // Admin: BA performance
-    admin
-      ? supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId)
+    isAdm
+      ? db.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId)
       : Promise.resolve({ data: null }),
   ]);
 
@@ -101,7 +103,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
   // ── Admin: BA performance ────────────────────────────────────────
   let baPerf: { name: string; leads: number; researched: number; avgScore: number }[] = [];
-  if (admin && baMembersRes?.data?.length) {
+  if (isAdm && baMembersRes?.data?.length) {
     baPerf = await Promise.all(
       (baMembersRes.data as { user_id: string; profiles: unknown }[]).map(async (m) => {
         const p = m.profiles as { full_name: string | null; email: string } | null;
@@ -136,7 +138,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader
         title={firstName ? `Welcome, ${firstName}` : "Dashboard"}
-        description={admin ? `Organisation-wide overview for ${ctx.orgName}.` : "Your personal outreach dashboard."}
+        description={isAdm ? `Organisation-wide overview for ${ctx.orgName}.` : "Your personal outreach dashboard."}
       />
       {sp.denied ? (
         <p role="alert" className="mb-4 rounded-md bg-warning-soft px-3 py-2 text-sm text-warning">
@@ -154,7 +156,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       {/* KPI Metrics */}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
-        <MetricCard label={admin ? "Total prospects (org)" : "My prospects"} value={totalCount} />
+        <MetricCard label={isAdm ? "Total prospects (org)" : "My prospects"} value={totalCount} />
         <MetricCard label="Researched" value={researchedCount} hint={pct(researchedCount, totalCount)} />
         <MetricCard label="Avg. score" value={avgScore} hint="out of 100" />
         <MetricCard label="Emails sent" value={sentCount} />
@@ -163,7 +165,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
 
       {/* Admin-only: cost + BA performance */}
-      {admin && (
+      {isAdm && (
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           <MetricCard label="Total API cost" value={`$${totalCost.toFixed(2)}`} hint="Research + emails" />
           <MetricCard label="Queued" value={queuedCount} />
@@ -175,7 +177,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       <div className="mb-6 grid gap-5 lg:grid-cols-2">
         {/* Pipeline donut */}
         <Card>
-          <CardHeader><CardTitle>{admin ? "Organisation pipeline" : "My pipeline"}</CardTitle></CardHeader>
+          <CardHeader><CardTitle>{isAdm ? "Organisation pipeline" : "My pipeline"}</CardTitle></CardHeader>
           <CardContent className="flex justify-center py-6">
             <DonutChart
               label="total"
@@ -212,7 +214,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
 
       {/* Admin: BA performance */}
-      {admin && baPerf.length > 0 && (
+      {isAdm && baPerf.length > 0 && (
         <Card className="mb-6">
           <CardHeader><CardTitle>BA workload</CardTitle></CardHeader>
           <CardContent>

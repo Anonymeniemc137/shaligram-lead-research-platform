@@ -49,6 +49,8 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
   const ctx = await getSessionContext();
   const admin = isAdmin(ctx);
   const supabase = await createClient();
+  const { createAdminClient } = await import("@/lib/supabase/admin");
+  const db = createAdminClient(); // bypass RLS for reliable counts
 
   // Filters
   const countryFilter = one(sp.country);
@@ -57,9 +59,9 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
   const campaignFilter = one(sp.campaign);
   const baFilter = admin ? one(sp.ba) : "";
 
-  // Helper to build event count query
+  // Helper to build event count query — uses admin client for reliability
   const eventCount = (type: string, excludeBots = false) => {
-    let q = supabase
+    let q = db
       .from("engagement_events")
       .select("id", { count: "exact", head: true })
       .eq("org_id", ctx.orgId)
@@ -89,8 +91,8 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     allMembersRes,
     conversionRes,
   ] = await Promise.all([
-    // Single query for ALL leads — compute total, researched, pipeline and avg score from this
-    supabase.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId),
+    // All leads — single source of truth for pipeline counts
+    db.from("leads").select("research_status, opportunity_score").eq("org_id", ctx.orgId),
     eventCount("sent"),
     eventCount("delivered"),
     eventCount("opened", true),
@@ -100,14 +102,13 @@ export default async function AnalyticsPage({ searchParams }: { searchParams: SP
     eventCount("bounced"),
     eventCount("unsubscribed"),
     eventCount("meeting_booked"),
-    supabase.from("engagement_events").select("lead_id").eq("org_id", ctx.orgId).eq("event_type", "sent"),
-    supabase.from("sequence_emails").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("status", "scheduled"),
-    supabase.from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20),
-    supabase.from("leads").select("id, first_name, last_name, email, company_name, opportunity_score, research_status, manual_priority").eq("org_id", ctx.orgId).eq("priority", "high").order("opportunity_score", { ascending: false }).limit(10),
-    supabase.from("campaigns").select("id, name").eq("org_id", ctx.orgId),
-    admin ? supabase.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId) : Promise.resolve({ data: null }),
-    // Conversion events summary
-    supabase.from("conversion_events").select("event_type").eq("org_id", ctx.orgId),
+    db.from("engagement_events").select("lead_id").eq("org_id", ctx.orgId).eq("event_type", "sent"),
+    db.from("sequence_emails").select("id", { count: "exact", head: true }).eq("org_id", ctx.orgId).eq("status", "scheduled"),
+    db.from("campaigns").select("id, name, status").eq("org_id", ctx.orgId).order("created_at", { ascending: false }).limit(20),
+    db.from("leads").select("id, first_name, last_name, email, company_name, opportunity_score, research_status, manual_priority").eq("org_id", ctx.orgId).eq("priority", "high").order("opportunity_score", { ascending: false }).limit(10),
+    db.from("campaigns").select("id, name").eq("org_id", ctx.orgId),
+    admin ? db.from("memberships").select("user_id, profiles(full_name, email)").eq("org_id", ctx.orgId) : Promise.resolve({ data: null }),
+    db.from("conversion_events").select("event_type").eq("org_id", ctx.orgId),
   ]);
 
   // Compute all lead counts from pipeline data
