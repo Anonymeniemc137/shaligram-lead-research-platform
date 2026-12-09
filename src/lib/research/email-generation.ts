@@ -180,21 +180,17 @@ Return ONLY valid JSON (no markdown, no code fences):
     const response = await client.messages.create({
       model,
       max_tokens: 8192,
-      messages: [
-        { role: "user", content: prompt },
-        { role: "assistant", content: "[" }, // Force JSON array start — no preamble
-      ],
+      messages: [{ role: "user", content: prompt + "\n\nIMPORTANT: Output ONLY the JSON array. No text before or after it. Start your response with [ and end with ]." }],
     });
 
     console.log("[email-gen] Claude response: stop_reason =", response.stop_reason, "blocks =", response.content.length);
 
-    // Concatenate ALL text blocks (Claude may return multiple)
+    // Concatenate ALL text blocks
     const textParts = response.content.filter((b) => b.type === "text").map((b) => b.type === "text" ? b.text : "");
     const rawText = textParts.join("").trim();
     if (!rawText) throw new Error("Claude returned no text content for email generation.");
 
-    // We prefilled with "[", so prepend it to get the full JSON array
-    let fullText = "[" + rawText;
+    let fullText = rawText;
 
     // Strip any trailing text after the JSON array
     const lastBracket = fullText.lastIndexOf("]");
